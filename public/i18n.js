@@ -24,7 +24,6 @@
       'live.on': 'Live',
       'live.reconnecting': 'Reconnecting…',
       'new': 'New',
-      'theme': 'Theme',
       'theme.system': 'Theme: system',
       'theme.light': 'Theme: light',
       'theme.dark': 'Theme: dark',
@@ -124,7 +123,7 @@
       'auth.signin': 'Войти',
       'auth.create': 'Создать аккаунт владельца',
       'auth.setup': 'Первый запуск: создайте аккаунт владельца.',
-      'auth.setupLink': 'Первый запуск: откройте ссылку настройки из лога сервера.',
+      'auth.setupLink': 'Первый запуск: откройте ссылку для настройки из лога сервера.',
       'lang.label': 'Язык: {name}',
       'search.placeholder': 'Поиск или #id',
       'search.label': 'Поиск',
@@ -138,7 +137,6 @@
       'live.on': 'На связи',
       'live.reconnecting': 'Переподключение…',
       'new': 'Создать',
-      'theme': 'Тема',
       'theme.system': 'Тема: системная',
       'theme.light': 'Тема: светлая',
       'theme.dark': 'Тема: тёмная',
@@ -152,14 +150,14 @@
       'card.mine': 'Назначен вам',
       'someone': 'кто-то',
       'agent.title': '{name} (агент)',
-      'ago.now': 'сейчас',
+      'ago.now': 'только что',
       'ago.m': '{n} мин',
       'ago.h': '{n} ч',
-      'ago.d': '{n} д',
+      'ago.d': '{n} дн',
       'ev.created': 'создал(а)',
       'ev.comment': 'прокомментировал(а)',
       'ev.moved': 'переместил(а) в ',
-      'ev.assigned': 'назначил(а) ',
+      'ev.assigned': 'назначил(а) исполнителем ',
       'ev.unassigned': 'снял(а) исполнителя',
       'ev.edited': 'изменил(а): {what}',
       'ev.deleted': 'удалил(а) ',
@@ -173,7 +171,7 @@
       'ticket.projects': 'Проекты',
       'ticket.addProject': 'Добавить проект',
       'ticket.addProjectOption': 'Добавить проект…',
-      'ticket.noProjects': 'Нет',
+      'ticket.noProjects': 'Нет проектов',
       'ticket.title': 'Заголовок',
       'ticket.noDescription': '_Описания пока нет._',
       'ticket.save': 'Сохранить',
@@ -200,7 +198,7 @@
       'settings.add': 'Добавить',
       'settings.columns': 'Колонки',
       'settings.projects': 'Проекты',
-      'settings.people': 'Люди',
+      'settings.people': 'Пользователи',
       'settings.newColumn': 'Название новой колонки',
       'settings.columnName': 'Название колонки',
       'settings.moveLeft': 'Сдвинуть влево',
@@ -236,15 +234,17 @@
   const LANGS = Object.keys(STRINGS)
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k)
   const saved = () => { try { return localStorage.getItem('lang') } catch { return null } }
+  const prefs = () => typeof navigator === 'undefined' ? [] : navigator.languages?.length ? navigator.languages : [navigator.language]
   // The saved choice, else the first browser language we have a table for, else English.
   const detect = () => {
     const s = saved()
     if (LANGS.includes(s)) return s
-    const prefs = typeof navigator === 'undefined' ? [] : navigator.languages?.length ? navigator.languages : [navigator.language]
-    for (const p of prefs) { const code = String(p || '').toLowerCase().split('-')[0]; if (LANGS.includes(code)) return code }
+    for (const p of prefs()) { const code = String(p || '').toLowerCase().split('-')[0]; if (LANGS.includes(code)) return code }
     return 'en'
   }
   let lang = 'en'
+  // Dates keep the browser's regional format (en-GB, not en-US) when it matches the UI language.
+  const locale = () => prefs().find(p => String(p || '').toLowerCase().split('-')[0] === lang) || lang
   const sync = () => { lang = detect(); document.documentElement.lang = lang; return lang }
   // t('key', { name }) fills {name}; a key missing from the current table falls back to English, then to the key itself.
   const t = (key, vars) => {
@@ -261,6 +261,7 @@
   window.i18n = {
     STRINGS, NAMES, LANGS, ATTRS, t, apply, sync,
     get lang() { return lang },
+    get locale() { return locale() },
     set(next) { if (LANGS.includes(next)) { try { localStorage.setItem('lang', next) } catch {} lang = next; document.documentElement.lang = lang } return lang },
   }
 }

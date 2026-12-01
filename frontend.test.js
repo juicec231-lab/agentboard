@@ -43,7 +43,7 @@ function app({ storageFails = false, languages = ['en-US'], stored = {} } = {}) 
   })
   // Only replace browser-only import and automatic startup; all app logic is unchanged.
   vm.runInContext(i18nSource, context) // a classic script in the page, loaded before the app module
-  vm.runInContext(source.replace(/^import markdownit[^\n]*\n/, '').replace(/\nstart\(\)\s*$/, '\n') + '\nglobalThis.app = { S, card, upsert, matches, refreshIdentity, connect, showAuth, shortLink, linkIcon, switchLang, describe, time, i18n }', context)
+  vm.runInContext(source.replace(/^import markdownit[^\n]*\n/, '').replace(/\nstart\(\)\s*$/, '\n') + '\nglobalThis.app = { S, card, upsert, matches, refreshIdentity, connect, showAuth, shortLink, linkIcon, switchLang, describe, time, feedItem, i18n }', context)
   const api = context.app
   api.S.me = { id: 7, name: 'viewer' }; api.S.board = { projects: [], users: [] }
   api.S.f = { q: '', project: '', assignee: '' }
@@ -208,6 +208,8 @@ test('language follows the saved choice, then the browser, and the picker relabe
   assert.equal(a.describe({ type: 'edited', body: 'title, description, custom' }), 'изменил(а): заголовок, описание, custom')
   assert.equal(a.describe({ type: 'assigned', body: '' }), 'снял(а) исполнителя')
   assert.equal(a.time(new Date(Date.now() - 5 * 60e3).toISOString()).textContent, '5 мин')
+  assert.equal(a.nodes.get('#btn-logout').title, 'Выйти (viewer)')
+  assert.equal(a.nodes.get('#live').title, 'Подключение…')
   a.switchLang()
   assert.equal(a.i18n.lang, 'en')
   assert.match(lane.textContent, /Assigned to you/)
@@ -225,4 +227,34 @@ test('another tab switching language relabels this one; a failing storage still 
   assert.equal(b.i18n.lang, 'ru')
   assert.equal(b.document.documentElement.lang, 'ru')
   assert.equal(b.document.querySelector('#toasts').textContent, '')
+})
+
+test('the sign-in form and the activity feed follow the language; an open settings dialog is left alone', async () => {
+  const a = app({ languages: ['ru-RU'] }), form = a.document.querySelector('#auth'), submit = new Element()
+  form.elements = { name: {}, email: {}, password: {} }
+  form.querySelector = () => submit
+  a.S.me = null; a.S.board = null
+  a.showAuth(true)
+  assert.equal(submit.textContent, 'Создать аккаунт владельца')
+  assert.match(a.document.querySelector('#auth-hint').textContent, /^Первый запуск/)
+  assert.equal(a.nodes.get('#btn-lang-auth').textContent, 'RU')
+  a.nodes.get('#btn-lang-auth').onclick()
+  assert.equal(submit.textContent, 'Create owner account')
+  assert.match(a.document.querySelector('#auth-hint').textContent, /^First run/)
+
+  const b = app(), feed = b.document.querySelector('#feed'), settings = b.document.querySelector('#settings')
+  Object.defineProperty(feed, 'lastChild', { get() { return this.children.at(-1) } })
+  feed.prepend = el => { feed.children.unshift(el); el.parent = feed }
+  feed.loaded = true; feed.events = []; feed.scrollTop = 40
+  b.feedItem({ id: 1, type: 'created', user: 'viewer', ticket_id: 1, ticket_title: 'First', created_at: '2026-10-03T00:00:00Z' }, true)
+  b.feedItem({ id: 2, type: 'moved', user: 'viewer', body: 'To Do → Done', ticket_id: 1, ticket_title: 'First', created_at: '2026-10-03T00:00:00Z' })
+  assert.match(feed.children[0].textContent, /viewer moved to Done #1/)
+  settings.open = true; settings.append('API key, shown once')
+  const requests = b.requests.length
+  b.switchLang()
+  assert.deepEqual(feed.children.map(li => li.textContent.includes('переместил(а) в Done')), [true, false])
+  assert.match(feed.children[1].textContent, /viewer создал\(а\) #1/)
+  assert.equal(feed.scrollTop, 40)
+  assert.equal(settings.textContent, 'API key, shown once')
+  assert.equal(b.requests.length, requests)
 })

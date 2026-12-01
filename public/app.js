@@ -36,7 +36,7 @@ const btn = (iconName, label, onclick, cls = 'ghost icon') =>
 const options = (list, value) => list.map(([v, label]) => h('option', { value: v, selected: v === (value ?? '') }, label))
 const qs = o => { const p = new URLSearchParams(Object.entries(o).filter(([, v]) => v !== '' && v != null)); return p.size ? '?' + p : '' }
 const ago = t => { const s = (Date.now() - new Date(t)) / 1e3; return s < 60 ? tr('ago.now') : s < 3600 ? tr('ago.m', { n: s / 60 | 0 }) : s < 86400 ? tr('ago.h', { n: s / 3600 | 0 }) : tr('ago.d', { n: s / 86400 | 0 }) }
-const when = t => new Date(t).toLocaleString(i18n.lang)
+const when = t => new Date(t).toLocaleString(i18n.locale)
 const time = t => h('time', { 'data-time': t, datetime: t, title: when(t) }, ago(t))
 const store = { get: k => { try { return localStorage.getItem(k) } catch { return null } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch {} } }
 // Repo, PR and issue links on the Forgejo (git.borodutch.com) or GitHub web UI
@@ -226,7 +226,7 @@ $('#f-assignee').onchange = e => setFilter('assignee', e.target.value)
 setInterval(() => document.querySelectorAll('[data-time]').forEach(el => { el.textContent = ago(el.dataset.time) }), 60e3)
 
 // ---------- language: the picker cycles through i18n.LANGS; relabel() redraws everything already on screen.
-// Open dialogs keep their language until reopened, so a switch in another tab never eats a draft.
+// Open dialogs keep their language until reopened, so a switch in another tab never eats a draft or a one-time API key.
 const setLive = state => { S.live = state; $('#live').classList[state === 'on' ? 'add' : 'remove']('on'); $('#live').title = tr('live.' + state) }
 function relabel() {
   i18n.apply(document)
@@ -245,12 +245,15 @@ function relabel() {
   if (S.board) {
     renderFilters()
     S.cols.forEach(c => c.cards.setAttribute('data-empty', tr('board.empty')))
-    S.cards.forEach(({ t: ticket, el }) => { const fresh = card(ticket); fresh.className = el.className; el.replaceWith(fresh) })
+    S.cards.forEach(({ t: ticket, el }) => {
+      const fresh = card(ticket), focused = document.activeElement === el
+      fresh.className = el.className; fresh.classList.remove('flash'); el.replaceWith(fresh)
+      if (focused) fresh.focus()
+    })
   }
   document.querySelectorAll('[data-time]').forEach(el => { el.textContent = ago(el.dataset.time); el.title = when(el.dataset.time) })
   const feed = $('#feed')
-  if (feed.loaded) { const evs = feed.events; feed.events = []; feed.replaceChildren(); evs.forEach(ev => feedItem(ev, true)) }
-  if (sdlg.open) attempt(renderSettings)()
+  if (feed.loaded) { const evs = feed.events, top = feed.scrollTop; feed.events = []; feed.replaceChildren(); evs.forEach(ev => feedItem(ev, true)); feed.scrollTop = top }
 }
 const switchLang = () => { i18n.set(i18n.LANGS[(i18n.LANGS.indexOf(i18n.lang) + 1) % i18n.LANGS.length]); relabel() }
 $('#btn-lang').onclick = $('#btn-lang-auth').onclick = switchLang

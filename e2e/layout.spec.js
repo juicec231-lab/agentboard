@@ -168,7 +168,7 @@ for (const width of [320, 1024]) {
     await expect(page.locator('#f-assignee option').first()).toHaveText('Все исполнители')
     await expect(page.locator('.card')).toHaveCount(1)
     await expect(page.locator('.card .assignment-cue')).toHaveText('Назначен вам')
-    await expect(page.locator('.card time')).toHaveText('сейчас')
+    await expect(page.locator('.card time')).toHaveText('только что')
     await page.screenshot({ path: info.outputPath('board-ru.png') })
     const layout = await page.evaluate(() => ({
       empty: getComputedStyle(document.querySelector('.cards'), '::before').content, pageWidth: document.documentElement.scrollWidth,

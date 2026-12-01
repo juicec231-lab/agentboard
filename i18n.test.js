@@ -33,14 +33,16 @@ test('every key the frontend uses exists, and every key is used', () => {
   const app = read('app.js'), html = read('index.html')
   const used = new Set()
   for (const m of html.matchAll(new RegExp(`data-i18n(?:-(?:${ATTRS.join('|')}))?="([^"]*)"`, 'g'))) used.add(m[1])
-  // Literal keys: every 'a.b' or 'word' string that appears inside a tr(...) call, including both arms of a ternary.
-  for (const call of app.matchAll(/\btr\(([^()]*(?:\([^()]*\))?[^()]*)\)/g)) for (const m of call[1].matchAll(/'([A-Za-z]+(?:\.[A-Za-z]+)*)'(?!\s*\+)/g)) used.add(m[1])
+  // Literal keys: tr('key', …) and both arms of tr(cond ? 'a' : 'b').
+  const K = "'([A-Za-z]+(?:\\.[A-Za-z]+)*)'"
+  for (const m of app.matchAll(new RegExp(`\\btr\\((?:[^'(),]*\\? )?${K}(?: : ${K})?`, 'g'))) { used.add(m[1]); if (m[2]) used.add(m[2]) }
   for (const key of used) assert.ok(Object.hasOwn(STRINGS.en, key), 'unknown key ' + key)
-  // Keys built at runtime ('live.' + state) or looked up through a table (THEMES).
+  for (const m of app.matchAll(/'(theme\.[a-z]+)'/g)) used.add(m[1]) // looked up through the THEMES table
+  // Keys built at runtime: 'live.' + state, 'field.' + name.
   const dynamic = [...new Set([...app.matchAll(/\btr\('([a-z]+\.)' \+/g), ...app.matchAll(/const key = '([a-z]+\.)' \+/g)].map(m => m[1]))]
   assert.deepEqual(dynamic.sort(), ['field.', 'live.'])
   for (const key of Object.keys(STRINGS.en)) {
-    assert.ok(used.has(key) || dynamic.some(p => key.startsWith(p)) || app.includes(`'${key}'`), 'unused key ' + key)
+    assert.ok(used.has(key) || dynamic.some(p => key.startsWith(p)), 'unused key ' + key)
   }
   assert.ok(used.size > 80)
 })
@@ -49,7 +51,6 @@ test('static markup keeps its English text in sync with the table', () => {
   const html = read('index.html')
   for (const m of html.matchAll(/data-i18n="([^"]+)">([^<]*)</g)) assert.equal(m[2], STRINGS.en[m[1]])
   for (const a of ATTRS) for (const m of html.matchAll(new RegExp(`<[^>]*data-i18n-${a}="([^"]+)"[^>]*>`, 'g'))) {
-    if (a === 'title' && m[1] === 'signout') continue
     assert.ok(m[0].includes(` ${a}="${STRINGS.en[m[1]]}"`), `${a} of ${m[1]}`)
   }
   assert.match(html, /<script src="\/i18n\.js"><\/script>/)
@@ -76,4 +77,8 @@ test('detection, interpolation and fallbacks', () => {
   assert.equal(i18n.t('toString'), 'toString')
   assert.equal(i18n.set('en'), 'en'); assert.equal(i18n.t('close'), 'Close')
   assert.equal(i18n.set('de'), 'en')
+  // Date formatting keeps the browser's regional variant of the UI language.
+  assert.equal(load({ languages: ['en-GB', 'ru'] }).i18n.locale, 'en-GB')
+  assert.equal(load({ languages: ['de-DE'] }).i18n.locale, 'en')
+  assert.equal(load({ languages: ['en-GB', 'ru-RU'], stored: 'ru' }).i18n.locale, 'ru-RU')
 })
