@@ -367,12 +367,19 @@ function composer({ value = '', placeholder, rows = 3, label, iconName = 'send',
 let openId = null
 const dlg = $('#ticket')
 dlg.addEventListener('close', () => { openId = null; if (location.hash) history.replaceState(null, '', location.pathname + location.search) })
-dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close() })
+// Only a click on the backdrop closes: on a phone the dialog fills the screen, and the blank space under a short form is the dialog too.
+dlg.addEventListener('click', e => {
+  const r = dlg.getBoundingClientRect()
+  if (e.target === dlg && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) dlg.close()
+})
 window.addEventListener('hashchange', route)
 function route() { const id = +location.hash.slice(1); id ? openTicket(id) : dlg.open && dlg.close() }
 const fitTitle = () => {
   const el = dlg.querySelector('textarea.title-input')
-  if (el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px' } // + the borders
+  if (!el) return
+  const top = dlg.scrollTop // measuring shrinks the title for a moment, which would move a dialog scrolled to its end
+  el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px' // + the borders
+  dlg.scrollTop = top
 }
 window.addEventListener('resize', fitTitle)
 const field = (label, ...kids) => h('label', { class: 'field' }, h('span', {}, label), ...kids)

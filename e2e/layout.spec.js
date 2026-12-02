@@ -254,3 +254,36 @@ test('the new ticket dialog fits a phone', async ({ page }, info) => {
   expect(await page.locator('#ticket').evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true)
   await expect(page.locator('#ticket').getByRole('button', { name: 'Create' })).toBeInViewport()
 })
+
+test('a tap on the blank space of a full-screen dialog keeps the draft, a click on the backdrop closes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await board(page)
+  await page.locator('#btn-new').click()
+  const dlg = page.locator('#ticket'), title = dlg.locator('.title-input')
+  await title.fill('Draft')
+  expect(await page.evaluate(() => document.elementFromPoint(195, 820).id)).toBe('ticket') // really blank there
+  await page.mouse.click(195, 820)
+  await expect(dlg).toBeVisible()
+  await expect(title).toHaveValue('Draft')
+  await page.setViewportSize({ width: 1200, height: 900 })
+  await page.mouse.click(5, 5)
+  await expect(dlg).not.toBeVisible()
+})
+
+test('a realtime update keeps the scroll position and the comment draft', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 })
+  await board(page, [longTicket])
+  await page.locator('.card').click()
+  const dlg = page.locator('#ticket'), draft = dlg.locator('.composer textarea')
+  await draft.fill('Half a comment')
+  const [before, after] = await dlg.evaluate(async d => {
+    d.style.overflowAnchor = 'none' // like browsers without scroll anchoring
+    d.scrollTop = d.scrollHeight
+    const before = d.scrollTop
+    await d.refresh()
+    return [before, d.scrollTop]
+  })
+  expect(before).toBeGreaterThan(0)
+  expect(after).toBe(before)
+  await expect(draft).toHaveValue('Half a comment')
+})
