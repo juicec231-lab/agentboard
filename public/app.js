@@ -370,6 +370,11 @@ dlg.addEventListener('close', () => { openId = null; if (location.hash) history.
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close() })
 window.addEventListener('hashchange', route)
 function route() { const id = +location.hash.slice(1); id ? openTicket(id) : dlg.open && dlg.close() }
+const fitTitle = () => {
+  const el = dlg.querySelector('textarea.title-input')
+  if (el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px' } // + the borders
+}
+window.addEventListener('resize', fitTitle)
 const field = (label, ...kids) => h('label', { class: 'field' }, h('span', {}, label), ...kids)
 const selects = (t, onchange) => ({
   column: h('select', { name: 'column', onchange }, options(S.board.columns.map(c => [c.slug, colName(c)]), t.column)),
@@ -399,10 +404,13 @@ async function openTicket(id) {
   const patch = async body => upsert(await api('PATCH', '/tickets/' + id, body))
   const sel = selects(t, attempt(e => patch({ [e.target.name]: e.target.value || null })))
   const projects = projectPicker(projectsOf(t), attempt(next => patch({ projects: next })))
-  const title = h('input', { class: 'title-input', 'aria-label': tr('ticket.title'), onchange: attempt(e => e.target.value.trim() && patch({ title: e.target.value.trim() })) })
+  // A textarea, so a long title wraps instead of being cut off; it still holds one line of text, and Enter saves it.
+  const title = h('textarea', { class: 'title-input', rows: 1, 'aria-label': tr('ticket.title'), oninput: () => fitTitle(),
+    onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); title.blur() } },
+    onchange: attempt(async () => { const text = title.value.replace(/\s+/g, ' ').trim(); if (text) { title.value = text; fitTitle(); await patch({ title: text }) } }) })
   const pill = h('span', { class: 'pill' }), createdBy = h('div', { class: 'dim' }), repo = h('div')
   projects.el.append(repo)
-  const desc = h('div'), linkList = h('div', { class: 'links' }), timeline = h('div', { class: 'timeline' })
+  const desc = h('div', { class: 'about' }), linkList = h('div', { class: 'links' }), timeline = h('div', { class: 'timeline' })
   let editing = false, seen = null
   const showDesc = () => desc.replaceChildren(h('div', { class: 'desc' }, mdEl(t.body || tr('ticket.noDescription'))))
   const editDesc = () => {
@@ -417,6 +425,7 @@ async function openTicket(id) {
   const render = fresh => {
     t = fresh
     if (title !== document.activeElement || title.value === title.dataset.was) title.value = title.dataset.was = t.title
+    fitTitle()
     Object.values(sel).forEach(s => { if (s !== document.activeElement) s.value = t[s.name] || '' })
     const col = S.board.columns.find(c => c.slug === t.column)
     pill.textContent = col ? colName(col) : t.column
@@ -437,17 +446,19 @@ async function openTicket(id) {
     onSubmit: text => api('POST', `/tickets/${id}/comments`, { body: text }) })
   render(t)
   dlg.replaceChildren(
-    h('div', { class: 'dlg-top' }, h('span', { class: 'id' }, '#' + id), pill, h('span', { class: 'grow' }),
-      btn('trash-2', tr('ticket.delete'), attempt(async () => { if (confirm(tr('ticket.deleteConfirm', { id, title: t.title }))) await api('DELETE', '/tickets/' + id) }), 'ghost icon danger'),
-      btn('x', tr('close'), () => dlg.close())),
+    h('div', { class: 'dlg-top' }, h('span', { class: 'id' }, '#' + id), pill, h('span', { class: 'grow' }), btn('x', tr('close'), () => dlg.close())),
     h('div', { class: 'dlg-body' }, title, h('div', { class: 'ticket-grid' },
       h('div', { class: 'ticket-main' },
-        h('div', { class: 'section-head' }, tr('ticket.description'), btn('pencil', tr('ticket.editDescription'), editDesc, 'ghost icon sm')), desc,
+        h('div', { class: 'section-head about' }, tr('ticket.description'), btn('pencil', tr('ticket.editDescription'), editDesc, 'ghost icon sm')), desc,
         h('div', { class: 'section-head' }, tr('activity')), timeline, comment.el),
       h('div', { class: 'side' }, field(tr('ticket.column'), sel.column), projects.el, field(tr('ticket.assignee'), sel.assignee),
-        h('div', { class: 'field' }, h('span', {}, tr('ticket.links')), linkList, linkAdd), h('div', { class: 'field' }, h('span', {}, tr('ticket.createdBy')), createdBy)))))
+        h('div', { class: 'field' }, h('span', {}, tr('ticket.links')), linkList, linkAdd), h('div', { class: 'field' }, h('span', {}, tr('ticket.createdBy')), createdBy)),
+      // Far from the close button, so a slip of the thumb can't hit it.
+      h('div', { class: 'ticket-delete' }, h('button', { type: 'button', class: 'btn ghost danger',
+        onclick: attempt(async () => { if (confirm(tr('ticket.deleteConfirm', { id, title: t.title }))) await api('DELETE', '/tickets/' + id) }) }, icon('trash-2'), tr('ticket.delete'))))))
   dlg.refresh = async () => { const fresh = await api('GET', '/tickets/' + id); if (openId === id) render(fresh) }
   if (!dlg.open) dlg.showModal()
+  fitTitle() // it has a height only once it is on screen
 }
 function refreshTicket() { if (openId && dlg.refresh) attempt(dlg.refresh)() }
 
