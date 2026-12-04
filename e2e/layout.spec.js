@@ -374,6 +374,7 @@ for (const width of [320, 390, 1200]) {
     await page.locator('.card').click()
     const dlg = page.locator('#ticket'), context = dlg.locator('.context'), box = dlg.locator('.ticket-main > .composer')
     await expect(context).toBeHidden() // the title and the projects are on screen
+    await expect(dlg.locator('.ticket-projects .flair')).toBeInViewport()
     await expect(box).not.toBeInViewport()
     await dlg.getByRole('button', { name: 'To the latest comments' }).click()
     await expect(box.getByRole('button', { name: 'Comment' })).toBeInViewport({ ratio: 1 })
@@ -394,3 +395,28 @@ for (const width of [320, 390, 1200]) {
     await expect(box.getByRole('button', { name: 'Comment' })).toBeInViewport({ ratio: 1 })
   })
 }
+
+test('the jump to the comment box survives images that load after it, until the reader scrolls', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 })
+  const shots = [1, 2, 3].map(i => ({ id: 40 + i, type: 'comment', user, user_kind: 'agent', body: `![shot](/files/${i}.svg)`, created_at: at }))
+  await board(page, [{ ...busyTicket, events: [...busyTicket.events, ...shots] }])
+  // The catch-all fixture route was added later and would answer first.
+  await page.route('http://board.test/files/*.svg', async route => {
+    await new Promise(r => setTimeout(r, 300))
+    await route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600"/>' })
+  })
+  await page.locator('.card').click()
+  const dlg = page.locator('#ticket')
+  await dlg.evaluate(d => { d.style.overflowAnchor = 'none' }) // like browsers without scroll anchoring
+  await dlg.getByRole('button', { name: 'To the latest comments' }).click()
+  await expect.poll(() => dlg.locator('.timeline img').evaluateAll(els => els.every(e => e.complete && e.naturalHeight > 0))).toBe(true)
+  await expect(dlg.locator('.ticket-main > .composer').getByRole('button', { name: 'Comment' })).toBeInViewport({ ratio: 1 })
+  // Once the reader scrolls, nothing pulls them back.
+  await page.mouse.move(200, 400); await page.mouse.wheel(0, -600)
+  await expect.poll(() => dlg.evaluate(d => d.scrollHeight - d.clientHeight - d.scrollTop)).toBeGreaterThan(400)
+  const top = await dlg.evaluate(async d => {
+    d.querySelector('.timeline').append(Object.assign(document.createElement('p'), { textContent: 'late' }))
+    const top = d.scrollTop; await new Promise(r => setTimeout(r, 200)); return [top, d.scrollTop]
+  })
+  expect(top[1]).toBe(top[0])
+})

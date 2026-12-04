@@ -387,6 +387,7 @@ dlg.addEventListener('click', e => {
   const r = dlg.getBoundingClientRect()
   if (e.target === dlg && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) dlg.close()
 })
+for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) dlg.addEventListener(type, () => { dlg.follow = null }, { passive: true, capture: true })
 window.addEventListener('hashchange', route)
 function route() { const id = +location.hash.slice(1); id ? openTicket(id) : dlg.open && dlg.close() }
 const fitTitle = () => {
@@ -431,10 +432,10 @@ async function openTicket(id) {
     onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); title.blur() } },
     onchange: attempt(async () => { const text = title.value.replace(/\s+/g, ' ').trim(); if (text) { title.value = text; fitTitle(); await patch({ title: text }) } }) })
   const pill = h('span', { class: 'pill' }), createdBy = h('div', { class: 'dim' }), repo = h('div')
-  projects.el.append(repo)
+  projects.el.append(repo); projects.el.classList.add('ticket-projects')
   const desc = h('div', { class: 'about' }), linkList = h('div', { class: 'links' }), timeline = h('div', { class: 'timeline' })
   // Once the title has scrolled away, this line under the top bar says which ticket it is; a tap goes back up.
-  const context = h('button', { type: 'button', class: 'context', hidden: true, title: tr('ticket.toTop'), onclick: () => { dlg.scrollTop = 0 } })
+  const context = h('button', { type: 'button', class: 'context', hidden: true, title: tr('ticket.toTop'), onclick: () => { dlg.scrollTop = 0; dlg.querySelector('.to-history').focus({ preventScroll: true }) } })
   const showContext = () => { context.hidden = title.getBoundingClientRect().bottom > context.parentElement.getBoundingClientRect().bottom }
   let editing = false, seen = null, onlyHistory = false
   // Everything, or only who changed what and when: without the comments, newest first, with full dates.
@@ -484,12 +485,16 @@ async function openTicket(id) {
   }
   const comment = composer({ placeholder: tr('ticket.commentPlaceholder'), label: tr('ticket.comment'),
     onSubmit: text => api('POST', `/tickets/${id}/comments`, { body: text }) })
+  // Images in comments load only once near the screen and push the box down, so stay with it until the reader does something.
+  const toComment = () => comment.el.scrollIntoView({ block: 'end' })
+  dlg.follow = null
+  new ResizeObserver(() => dlg.follow === toComment && toComment()).observe(timeline)
   render(t)
   showHistory(false)
   dlg.replaceChildren(
     h('div', { class: 'dlg-top' }, h('span', { class: 'id' }, '#' + id), pill, h('span', { class: 'grow' }),
       h('button', { type: 'button', class: 'btn ghost to-history', 'aria-label': tr('ticket.history'), onclick: () => { showHistory(true); activityHead.scrollIntoView({ block: 'start' }) } }, icon('history'), h('span', {}, tr('ticket.history'))),
-      btn('arrow-down', tr('ticket.toComment'), () => { if (onlyHistory) showHistory(false); comment.el.scrollIntoView({ block: 'end' }) }),
+      btn('arrow-down', tr('ticket.toComment'), () => { if (onlyHistory) showHistory(false); dlg.follow = toComment; toComment() }),
       btn('x', tr('close'), () => dlg.close()), context),
     h('div', { class: 'dlg-body' }, title, h('div', { class: 'ticket-grid' },
       h('div', { class: 'ticket-main' },

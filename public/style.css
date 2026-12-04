@@ -134,7 +134,7 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); anim
 .context { position: absolute; top: 100%; left: 0; right: 0; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 20px; font: inherit; font-size: 13px;
   text-align: left; color: var(--dim); background: var(--panel); border: 0; border-block: 1px solid var(--line-soft); cursor: pointer; }
 .context:hover { color: var(--text); }
-.context .flairs { display: flex; gap: 4px; flex: 0 1 auto; max-width: 50%; overflow: hidden; } .context .flair { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.context .flairs { display: flex; gap: 4px; flex: 0 1 auto; max-width: 50%; overflow: hidden; } .context .flair { flex: none; }
 .context-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #ticket .pill { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dlg-body { padding: 8px 20px 20px; }
@@ -255,15 +255,16 @@ textarea.title-input { display: block; min-height: 0; resize: none; overflow: hi
     overflow: hidden auto; overscroll-behavior: contain; }
   #ticket .dlg-top { padding: 6px 8px 6px 14px; border-bottom: 1px solid var(--line-soft); }
   #ticket .dlg-body { padding-bottom: 32px; }
-  .context { min-height: 44px; padding: 4px 14px; }
+  .context { padding: 4px 14px; }
   #ticket .title-input { width: calc(100% + 18px); }
-  /* One flow: column and assignee, description, the other fields, activity, delete. */
+  /* One flow: projects, column and assignee, description, the other fields, activity, delete. */
   .ticket-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; gap: 14px 10px; }
   .ticket-grid > .ticket-main, .ticket-grid > .side { display: contents; }
   .ticket-main > *, .side > *, .ticket-delete { grid-column: 1 / -1; min-width: 0; }
   .side > label.field { grid-column: auto; order: -3; }
   .ticket-main > .about { order: -2; }
   .side > div.field { order: -1; }
+  .side > div.field.ticket-projects { order: -4; }
   .ticket-delete { margin-top: 24px; }
   #ticket .ev { flex-wrap: wrap; } #ticket .ev > b { max-width: calc(100% - 28px); }
   #settings .dlg-top { align-items: flex-start; } #settings .dlg-top .tabs { flex-wrap: wrap; }
@@ -276,7 +277,7 @@ textarea.title-input { display: block; min-height: 0; resize: none; overflow: hi
 /* Fingers: targets of 44px, and 16px text, because iOS zooms the page into any smaller field and leaves it shifted sideways. */
 @media (max-width: 720px), (pointer: coarse) {
   #ticket :is(input, select, textarea):not(.title-input) { font-size: 16px; }
-  #ticket :is(input, select, .btn) { min-height: 44px; }
+  #ticket :is(input, select, .btn, .context) { min-height: 44px; }
   #ticket .activity-head .btn { min-width: 44px; justify-content: center; }
   #ticket .btn.icon { min-width: 44px; justify-content: center; }
   #ticket .dlg-top .btn .i { width: 22px; height: 22px; }
