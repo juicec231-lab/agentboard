@@ -302,7 +302,7 @@ function change({ field, from, to }, full) {
     const added = list(tr('ev.linksAdded'), to.filter(u => !from.includes(u))), removed = list(tr('ev.linksRemoved'), from.filter(u => !to.includes(u)))
     return added.length || removed.length ? [name, ': ', ...added, added.length && removed.length ? ', ' : '', ...removed] : [name]
   }
-  const show = v => Array.isArray(v) ? v.join(', ') || tr('filter.noProject') : clip(v, full)
+  const show = v => clip(Array.isArray(v) ? v.join(', ') || tr('filter.noProject') : v, full)
   return [name, ': ', show(from), ' → ', h('b', {}, show(to))]
 }
 const describe = (ev, full) => (EVENTS[ev.type] || ['activity', () => ev.type])[1](ev, full)

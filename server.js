@@ -250,6 +250,7 @@ function updateAgentSettings(b, me) {
     need(role === null || ROLES.includes(role), 400, `role must be one of ${ROLES.join(', ')} or null`)
     return [getProject(name).id, role]
   })
+  if (!Object.keys(b).length) return cur
   tx(() => {
     q(`INSERT INTO agent_settings(id,plan,max_workers,updated_by,updated_at) VALUES (1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
       plan=excluded.plan, max_workers=excluded.max_workers, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).run(plan, max_workers, me.id, Date.now())
@@ -257,6 +258,10 @@ function updateAgentSettings(b, me) {
   })
   return agentSettings()
 }
+
+// Roles belong to projects, so an agent must not drop or swap one by deleting or renaming its project.
+const keepRole = (project, me) => need(me.kind === 'human' || !q('SELECT 1 FROM project_roles WHERE project_id=?').get(project.id), 403,
+  `project "${project.name}" has an agent role: only a human can rename or delete it`)
 
 // --- users, auth
 const userOut = (u, me) => ({ id: u.id, name: u.name, kind: u.kind, ...(me.kind === 'human' && { email: u.email }), has_key: !!u.key_hash, created_at: iso(u.created_at) })
@@ -431,11 +436,13 @@ const routes = [
   }],
   ['PATCH', '/api/projects/:name', async (req, res, me, p) => {
     const b = await json(req), cur = getProject(p.name), row = projectFields(b, cur)
+    if (row[0] !== cur.name) keepRole(cur, me)
     q('UPDATE projects SET name=?, color=?, repo=? WHERE id=?').run(...row, cur.id)
     emit({ type: 'meta' }); return q('SELECT name, color, repo FROM projects WHERE id=?').get(cur.id)
   }],
   ['DELETE', '/api/projects/:name', (req, res, me, p) => {
-    q('DELETE FROM projects WHERE id=?').run(getProject(p.name).id); emit({ type: 'meta' }); return { ok: true }
+    const cur = getProject(p.name); keepRole(cur, me)
+    q('DELETE FROM projects WHERE id=?').run(cur.id); emit({ type: 'meta' }); return { ok: true }
   }],
   // --- agent settings (writes are humans only)
   ['GET', '/api/agent-settings', () => agentSettings()],

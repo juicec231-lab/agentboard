@@ -19,6 +19,7 @@ async function board(page, list = [ticket42]) {
     const url = new URL(route.request().url()), path = url.pathname, one = /^\/api\/tickets\/(\d+)$/.exec(path)
     if (path === '/api/me') return route.fulfill({ json: { id: 7, name: user } })
     if (path === '/api/board') return route.fulfill({ json: { columns, projects: projects.map((name, i) => ({ name, color: colors[i] })), users: [{ id: 7, name: user, kind: 'agent' }] } })
+    if (path === '/api/events') return route.fulfill({ json: list.flatMap(t => (t.events ?? []).map(e => ({ ...e, ticket_id: t.id, ticket_title: t.title }))) })
     if (path === '/api/users') return route.fulfill({ json: [] })
     if (path === '/api/agent-settings') {
       if (route.request().method() === 'PATCH') {
@@ -357,3 +358,11 @@ for (const width of [320, 390, 1200]) {
     await expect(dlg.getByRole('button', { name: 'Закрыть' })).toBeInViewport()
   })
 }
+
+test('long old and new values do not widen the activity panel', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await board(page, [busyTicket])
+  await page.locator('#btn-activity').click()
+  await expect(page.locator('#feed')).toContainText('testidea → No project')
+  expect(await page.locator('#feed').evaluate(f => f.scrollWidth <= f.clientWidth)).toBe(true)
+})

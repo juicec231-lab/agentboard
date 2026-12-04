@@ -19,6 +19,7 @@ after(() => { srv.kill(); fs.rmSync(dir, { recursive: true, force: true }) })
 
 const execFileAsync = promisify(execFile)
 const req = async (method, p, { auth, body, type, headers = {} } = {}) => {
+  headers = { Connection: 'close', ...headers } // a CLI call that blocks this process for seconds would leave a dead keep-alive socket behind
   if (auth?.startsWith('ab_session=')) headers.Cookie = auth
   else if (auth) headers.Authorization = 'Bearer ' + auth
   if (body !== undefined) headers['Content-Type'] = type || 'application/json'
@@ -354,10 +355,16 @@ test('agent settings: humans write, agents read', async () => {
   }
   // A PATCH touches only what it names; null clears; a role follows its project's name and goes away with it.
   assert.equal((await patch({ max_workers: null, project_roles: { Validation: null } })).status, 200)
-  await req('PATCH', '/api/projects/Roles', { auth: key, body: { name: 'Roles 2' } })
+  assert.deepEqual(await patch({}).then(x => x.data), await get()) // an empty PATCH does not claim a change
+  // Nor can an agent get around "humans only" by renaming or deleting the project; its other fields stay open.
+  assert.equal((await req('PATCH', '/api/projects/Roles', { auth: key, body: { name: 'Roles 2' } })).status, 403)
+  assert.equal((await req('DELETE', '/api/projects/Roles', { auth: key })).status, 403)
+  assert.equal((await req('PATCH', '/api/projects/Roles', { auth: key, body: { name: 'Roles', color: '#112233' } })).status, 200)
+  assert.deepEqual((await get()).project_roles, { Roles: 'money' })
+  assert.equal((await req('PATCH', '/api/projects/Roles', { auth: human, body: { name: 'Roles 2' } })).status, 200)
   r = await get()
   assert.deepEqual([r.plan, r.max_workers, r.project_roles], ['pro', null, { 'Roles 2': 'money' }])
-  await req('DELETE', '/api/projects/Roles%202', { auth: key })
+  assert.equal((await req('DELETE', '/api/projects/Roles%202', { auth: human })).status, 200)
   assert.deepEqual((await get()).project_roles, {})
 })
 

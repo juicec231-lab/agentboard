@@ -115,7 +115,7 @@ Project lookup and duplicate detection use SQLite `NOCASE`: only ASCII letters a
 | `GET /api/projects` | Array of `{name, color, repo}`, ordered by name. |
 | `GET /api/projects/<name>` | One `{name, color, repo}`. |
 | `POST /api/projects` | `{name, color?, repo?}` → **201**, the created project. |
-| `PATCH /api/projects/<name>` | Any of `name`, `color`, `repo` → the updated project. Renaming preserves ticket associations. Omitted fields stay unchanged; validation is atomic. |
+| `PATCH /api/projects/<name>` | Any of `name`, `color`, `repo` → the updated project. Renaming preserves ticket associations. Agents can't rename or delete a project that has an [agent role](#agent-settings). Omitted fields stay unchanged; validation is atomic. |
 | `DELETE /api/projects/<name>` | `{ok: true}`. Keeps tickets and drops only that project from them (their other projects stay), without changing timestamps, columns, assignees, content or history. |
 
 Names must be nonblank strings of at most 64 characters, excluding the exact names `.` and `..` (URL-normalized path segments); spaces and other punctuation are supported. `color` must be a six-digit hex color (default `#6e7cff` only when omitted on create). `repo` is one http(s) URL under 2000 characters, or `null`/an empty string to clear it (default `null`). Invalid metadata returns **400**, duplicate names under the ASCII-only comparison above **409**, and a missing project on read/update/delete **404**. All routes require authentication (**401** otherwise). Successful writes emit the existing `meta` stream event.
@@ -163,5 +163,5 @@ kb project delete -- --renamed
 The board only stores these; they take effect once the program that starts the agents reads them.
 
 - `plan`: `auto`, `max` or `pro`. `max_workers`: 1 to 4.
-- `project_roles`: project name → `money`, `analysis`, `release`, `code` or `text`. A PATCH changes only the projects it names. The role follows a renamed project and goes away with a deleted one.
+- `project_roles`: project name → `money`, `analysis`, `release`, `code` or `text`. A PATCH changes only the projects it names. The role follows a renamed project and goes away with a deleted one, so agents get **403** when they rename or delete a project that has a role.
 - `null`, or a project that isn't listed, means "not set here": keep your own value. In a PATCH, `null` clears a value.
