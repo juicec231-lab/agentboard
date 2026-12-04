@@ -175,6 +175,8 @@ textarea.title-input { display: block; min-height: 0; resize: none; overflow: hi
 .timeline { display: flex; flex-direction: column; gap: 4px; }
 .ev { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); padding: 3px 0; }
 .ev > .i { color: var(--faint); width: 14px; height: 14px; margin: 0 3px; }
+.ev > span, .ev > b { min-width: 0; overflow-wrap: anywhere; } .ev > b { flex: none; max-width: 40%; } .ev time { flex: none; }
+.activity-head { scroll-margin-top: 64px; } .activity-head .tabs { text-transform: none; letter-spacing: 0; }
 .ev b { color: var(--text); font-weight: 500; }
 .comment { background: var(--surface); border: 1px solid var(--line-soft); border-radius: 12px; padding: 10px 14px; margin: 6px 0; }
 .timeline .enter { animation: enter .35s var(--ease); }
@@ -209,6 +211,8 @@ textarea.title-input { display: block; min-height: 0; resize: none; overflow: hi
 .swatch::-webkit-color-swatch-wrapper { padding: 0; } .swatch::-webkit-color-swatch { border: 0; }
 .add { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--line-soft); }
 .add input { flex: 1; min-width: 140px; }
+.notice { margin: 14px 0 0; padding: 10px 12px; background: var(--bad-soft); border: 1px solid var(--bad-line); border-radius: 10px; }
+.agents .item > .grow { min-width: 0; overflow-wrap: anywhere; } .agents .flair { white-space: normal; } .agents .flair::before { flex: none; } .agents .section-head { margin-top: 16px; } .agents p { margin: 4px 0; }
 .keybox { display: flex; align-items: center; gap: 8px; padding: 10px 12px; margin-top: 12px; background: var(--ok-soft); border: 1px solid var(--ok-line); border-radius: 10px; animation: enter .25s var(--ease); }
 .keybox code { flex: 1; font-size: 12.5px; user-select: all; word-break: break-all; }
 
@@ -252,8 +256,9 @@ textarea.title-input { display: block; min-height: 0; resize: none; overflow: hi
   .ticket-main > .about { order: -2; }
   .side > div.field { order: -1; }
   .ticket-delete { margin-top: 24px; }
-  #ticket .ev { flex-wrap: wrap; }
-  #ticket .ev > span { min-width: 0; overflow-wrap: anywhere; }
+  #ticket .ev { flex-wrap: wrap; } #ticket .ev > b { max-width: calc(100% - 28px); }
+  #settings .dlg-top { align-items: flex-start; } #settings .dlg-top .tabs { flex-wrap: wrap; }
+  .agents .item { flex-wrap: wrap; }
   #ticket .md table { display: block; overflow-x: auto; }
   #ticket .hint { display: none; }
   #ticket .row > .field { flex: 1 1 100%; min-width: 0; }
@@ -262,9 +267,11 @@ textarea.title-input { display: block; min-height: 0; resize: none; overflow: hi
 @media (max-width: 720px), (pointer: coarse) {
   #ticket :is(input, select, textarea):not(.title-input) { font-size: 16px; }
   #ticket :is(input, select, .btn) { min-height: 44px; }
+  #ticket .activity-head .btn { min-width: 44px; justify-content: center; }
   #ticket .btn.icon { min-width: 44px; justify-content: center; }
   #ticket .dlg-top .btn .i { width: 22px; height: 22px; }
   #ticket .link .btn { opacity: 1; }
+  .agents select { font-size: 16px; min-height: 44px; }
 }
 .hint { font-size: 12px; }
 .tabs.kind { margin: 4px 0 10px; }

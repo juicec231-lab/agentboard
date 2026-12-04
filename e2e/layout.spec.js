@@ -14,10 +14,19 @@ const ticket42 = { id: 42, title, column: 'in-progress', project, projects: [pro
 
 async function board(page, list = [ticket42]) {
   const tickets = new Map(list.map(t => [t.id, { ...t, updated_at: new Date().toISOString() }]))
+  const agents = { plan: null, max_workers: null, project_roles: {}, updated_by: null, updated_at: null }
   await page.route('http://board.test/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname, one = /^\/api\/tickets\/(\d+)$/.exec(path)
     if (path === '/api/me') return route.fulfill({ json: { id: 7, name: user } })
     if (path === '/api/board') return route.fulfill({ json: { columns, projects: projects.map((name, i) => ({ name, color: colors[i] })), users: [{ id: 7, name: user, kind: 'agent' }] } })
+    if (path === '/api/users') return route.fulfill({ json: [] })
+    if (path === '/api/agent-settings') {
+      if (route.request().method() === 'PATCH') {
+        const { project_roles, ...rest } = route.request().postDataJSON()
+        Object.assign(agents, rest, { updated_by: 'owner', updated_at: new Date().toISOString() }); Object.assign(agents.project_roles, project_roles)
+      }
+      return route.fulfill({ json: agents })
+    }
     if (path === '/api/tickets') return route.fulfill({ json: [...tickets.values()].filter(t => t.column === url.searchParams.get('column')) })
     if (one) {
       const t = tickets.get(+one[1])
@@ -205,8 +214,8 @@ for (const width of [320, 390]) {
     await expect(close).toBeInViewport()
     await page.screenshot({ path: info.outputPath('ticket-top.png') })
     expect(await dlg.evaluate(d => { const r = d.getBoundingClientRect(); return [r.left, r.top, r.width, r.height] })).toEqual([0, 0, width, 700])
-    // Close is the only button in the top bar; Delete is at the very end.
-    await expect(dlg.locator('.dlg-top button')).toHaveCount(1)
+    // The top bar holds only History and Close; Delete is at the very end.
+    await expect(dlg.locator('.dlg-top button')).toHaveText(['History', ''])
     await expect(del).not.toBeInViewport()
     // The whole title is readable, and no field is small enough for iOS to zoom into.
     expect(await dlg.locator('.title-input').evaluate(e => e.scrollHeight <= e.clientHeight + 1 && e.clientHeight > 40)).toBe(true)
@@ -287,3 +296,64 @@ test('a realtime update keeps the scroll position and the comment draft', async 
   expect(after).toBe(before)
   await expect(draft).toHaveValue('Half a comment')
 })
+
+const at = '2026-12-04T10:24:23.692Z'
+const busyTicket = { ...longTicket, events: [
+  { id: 1, type: 'created', user, user_kind: 'agent', body: '', changes: [{ field: 'project', from: [], to: ['Radiant'] }], created_at: at },
+  { id: 2, type: 'edited', user, user_kind: 'agent', body: 'project', changes: null, created_at: at },
+  ...Array.from({ length: 12 }, (_, i) => ({ id: 10 + i, type: 'comment', user, user_kind: 'agent', body: 'Long comment\n\n'.repeat(20), created_at: at })),
+  { id: 30, type: 'edited', user: 'owner', user_kind: 'human', body: 'title, links, project', created_at: at, changes: [
+    { field: 'title', from: 'Old' + 'x'.repeat(200), to: 'New title' }, { field: 'links', from: [], to: ['https://example.com/' + 'y'.repeat(200)] }, { field: 'project', from: ['testidea'], to: [] }] },
+] }
+for (const width of [320, 390, 1200]) {
+  test('one tap from the top of a long ticket shows who changed what and when at ' + width + 'px', async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 700 })
+    await board(page, [busyTicket])
+    await page.locator('.card').click()
+    const dlg = page.locator('#ticket'), rows = dlg.locator('.timeline > *')
+    await expect(rows).toHaveCount(15)
+    await dlg.locator('.dlg-top').getByRole('button', { name: 'History' }).click()
+    await expect(rows).toHaveCount(3) // no comments, newest first
+    await expect(rows.first()).toBeInViewport()
+    await expect(rows.first()).toContainText('project: testidea → No project')
+    await expect(rows.first().locator('time')).toContainText('2026') // a real date: a phone has no tooltip
+    expect((await rows.first().locator('> b').boundingBox()).height).toBeLessThan(30) // a long change does not squeeze the name
+    await expect(rows.nth(1)).toContainText('edited project')
+    await expect(rows.nth(2)).toContainText('created, project: Radiant')
+    await page.screenshot({ path: info.outputPath('history.png') })
+    expect(await dlg.evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true)
+    // The section starts below the sticky bar, not under it.
+    expect(await dlg.evaluate(d => d.querySelector('.activity-head').getBoundingClientRect().top >= d.querySelector('.dlg-top').getBoundingClientRect().bottom)).toBe(true)
+    await dlg.evaluate(d => d.refresh()) // a realtime update keeps the chosen view
+    await expect(rows).toHaveCount(3)
+    await dlg.locator('.activity-head').getByRole('button', { name: 'All' }).click()
+    await expect(rows).toHaveCount(15)
+  })
+}
+
+for (const width of [320, 390, 1200]) {
+  test('agent settings save, say they are not in effect yet, and fit at ' + width + 'px', async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 800 })
+    await page.addInitScript(() => localStorage.setItem('lang', 'ru'))
+    await board(page)
+    await page.locator('#btn-settings').click()
+    const dlg = page.locator('#settings')
+    await dlg.getByRole('button', { name: 'Агенты' }).click()
+    await expect(dlg.getByRole('note')).toContainText('Пока не действует')
+    const save = async (label, value) => {
+      const sent = page.waitForRequest(r => r.method() === 'PATCH')
+      await dlg.getByLabel(label).selectOption(value)
+      const body = (await sent).postDataJSON()
+      await expect(dlg.getByLabel(label)).toHaveValue(value)
+      return body
+    }
+    expect(await save('Тариф Claude', 'pro')).toEqual({ plan: 'pro' })
+    expect(await save('Воркеров одновременно', '2')).toEqual({ max_workers: 2 })
+    expect(await save('Роль для Radiant', 'money')).toEqual({ project_roles: { Radiant: 'money' } })
+    expect(await save('Тариф Claude', '')).toEqual({ plan: null })
+    await expect(dlg).toContainText('Последнее изменение: owner')
+    await page.screenshot({ path: info.outputPath('agents.png') })
+    expect(await dlg.evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true)
+    await expect(dlg.getByRole('button', { name: 'Закрыть' })).toBeInViewport()
+  })
+}
