@@ -130,6 +130,13 @@ dialog[open] { animation: pop .22s var(--ease); }
 dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); animation: fade .2s; }
 .dlg-top { display: flex; align-items: center; gap: 8px; padding: 12px 14px 0 20px; }
 #ticket .dlg-top { position: sticky; top: 0; z-index: 1; padding-bottom: 6px; background: var(--panel); }
+/* Hangs below the bar without taking space, so showing it never moves the text. */
+.context { position: absolute; top: 100%; left: 0; right: 0; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 20px; font: inherit; font-size: 13px;
+  text-align: left; color: var(--dim); background: var(--panel); border: 0; border-block: 1px solid var(--line-soft); cursor: pointer; }
+.context:hover { color: var(--text); }
+.context .flairs { display: flex; gap: 4px; flex: 0 1 auto; max-width: 50%; overflow: hidden; } .context .flair { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.context-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ticket .pill { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dlg-body { padding: 8px 20px 20px; }
 .ticket-grid { display: grid; grid-template-columns: minmax(0, 1fr) 250px; grid-template-rows: auto 1fr; gap: 24px; }
 .ticket-grid > .ticket-main { grid-row: span 2; }
@@ -176,7 +183,8 @@ textarea.title-input { display: block; min-height: 0; resize: none; overflow: hi
 .ev { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); padding: 3px 0; }
 .ev > .i { color: var(--faint); width: 14px; height: 14px; margin: 0 3px; }
 .ev > span, .ev > b { min-width: 0; overflow-wrap: anywhere; } .ev > b { flex: none; max-width: 40%; } .ev time { flex: none; }
-.activity-head { scroll-margin-top: 64px; } .activity-head .tabs { text-transform: none; letter-spacing: 0; }
+.activity-head { scroll-margin-top: 112px; } /* the top bar and the line under it */
+#ticket .composer { scroll-margin-bottom: 16px; } .activity-head .tabs { text-transform: none; letter-spacing: 0; }
 .ev b { color: var(--text); font-weight: 500; }
 .comment { background: var(--surface); border: 1px solid var(--line-soft); border-radius: 12px; padding: 10px 14px; margin: 6px 0; }
 .timeline .enter { animation: enter .35s var(--ease); }
@@ -247,6 +255,7 @@ textarea.title-input { display: block; min-height: 0; resize: none; overflow: hi
     overflow: hidden auto; overscroll-behavior: contain; }
   #ticket .dlg-top { padding: 6px 8px 6px 14px; border-bottom: 1px solid var(--line-soft); }
   #ticket .dlg-body { padding-bottom: 32px; }
+  .context { min-height: 44px; padding: 4px 14px; }
   #ticket .title-input { width: calc(100% + 18px); }
   /* One flow: column and assignee, description, the other fields, activity, delete. */
   .ticket-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; gap: 14px 10px; }
@@ -263,6 +272,7 @@ textarea.title-input { display: block; min-height: 0; resize: none; overflow: hi
   #ticket .hint { display: none; }
   #ticket .row > .field { flex: 1 1 100%; min-width: 0; }
 }
+@media (max-width: 380px) { .to-history span { display: none; } }
 /* Fingers: targets of 44px, and 16px text, because iOS zooms the page into any smaller field and leaves it shifted sideways. */
 @media (max-width: 720px), (pointer: coarse) {
   #ticket :is(input, select, textarea):not(.title-input) { font-size: 16px; }

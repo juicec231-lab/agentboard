@@ -433,6 +433,9 @@ async function openTicket(id) {
   const pill = h('span', { class: 'pill' }), createdBy = h('div', { class: 'dim' }), repo = h('div')
   projects.el.append(repo)
   const desc = h('div', { class: 'about' }), linkList = h('div', { class: 'links' }), timeline = h('div', { class: 'timeline' })
+  // Once the title has scrolled away, this line under the top bar says which ticket it is; a tap goes back up.
+  const context = h('button', { type: 'button', class: 'context', hidden: true, title: tr('ticket.toTop'), onclick: () => { dlg.scrollTop = 0 } })
+  const showContext = () => { context.hidden = title.getBoundingClientRect().bottom > context.parentElement.getBoundingClientRect().bottom }
   let editing = false, seen = null, onlyHistory = false
   // Everything, or only who changed what and when: without the comments, newest first, with full dates.
   const modes = h('div', { class: 'tabs' }), activityHead = h('div', { class: 'section-head activity-head' }, tr('activity'), h('span', { class: 'grow' }), modes)
@@ -470,6 +473,8 @@ async function openTicket(id) {
     pill.textContent = col ? colName(col) : t.column
     createdBy.replaceChildren(who(t.created_by), h('div', { class: 'faint' }, tr('ticket.created'), time(t.created_at), tr('ticket.updated'), time(t.updated_at)))
     projects.set(projectsOf(t))
+    context.replaceChildren(icon('arrow-up'), h('span', { class: 'flairs' }, projectsOf(t).length ? projectsOf(t).map(n => flair(n) ?? n) : h('span', { class: 'faint' }, tr('filter.noProject'))),
+      h('span', { class: 'context-title' }, t.title), ...(t.assignee ? [avatar(t.assignee)] : []))
     repo.replaceChildren(...[...new Set(projectsOf(t).map(n => project(n)?.repo).filter(Boolean))].map(r =>
       h('a', { class: 'link', href: r, target: '_blank', rel: 'noopener noreferrer' }, icon('folder-git-2'), shortLink(r))))
     if (!editing) showDesc()
@@ -483,8 +488,9 @@ async function openTicket(id) {
   showHistory(false)
   dlg.replaceChildren(
     h('div', { class: 'dlg-top' }, h('span', { class: 'id' }, '#' + id), pill, h('span', { class: 'grow' }),
-      h('button', { type: 'button', class: 'btn ghost', onclick: () => { showHistory(true); activityHead.scrollIntoView({ block: 'start' }) } }, icon('history'), tr('ticket.history')),
-      btn('x', tr('close'), () => dlg.close())),
+      h('button', { type: 'button', class: 'btn ghost to-history', 'aria-label': tr('ticket.history'), onclick: () => { showHistory(true); activityHead.scrollIntoView({ block: 'start' }) } }, icon('history'), h('span', {}, tr('ticket.history'))),
+      btn('arrow-down', tr('ticket.toComment'), () => { if (onlyHistory) showHistory(false); comment.el.scrollIntoView({ block: 'end' }) }),
+      btn('x', tr('close'), () => dlg.close()), context),
     h('div', { class: 'dlg-body' }, title, h('div', { class: 'ticket-grid' },
       h('div', { class: 'ticket-main' },
         h('div', { class: 'section-head about' }, tr('ticket.description'), btn('pencil', tr('ticket.editDescription'), editDesc, 'ghost icon sm')), desc,
@@ -494,14 +500,16 @@ async function openTicket(id) {
       // Far from the close button, so a slip of the thumb can't hit it.
       h('div', { class: 'ticket-delete' }, h('button', { type: 'button', class: 'btn ghost danger',
         onclick: attempt(async () => { if (confirm(tr('ticket.deleteConfirm', { id, title: t.title }))) await api('DELETE', '/tickets/' + id) }) }, icon('trash-2'), tr('ticket.delete'))))))
-  dlg.refresh = async () => { const fresh = await api('GET', '/tickets/' + id); if (openId === id) render(fresh) }
+  dlg.refresh = async () => { const fresh = await api('GET', '/tickets/' + id); if (openId === id) { render(fresh); showContext() } }
+  dlg.onscroll = showContext
   if (!dlg.open) dlg.showModal()
   fitTitle() // it has a height only once it is on screen
+  showContext()
 }
 function refreshTicket() { if (openId && dlg.refresh) attempt(dlg.refresh)() }
 
 $('#btn-new').onclick = () => {
-  openId = null
+  openId = null; dlg.onscroll = null
   const title = h('input', { class: 'title-input', placeholder: tr('new.title'), 'aria-label': tr('ticket.title') })
   const sel = selects({ column: S.board.columns[0]?.slug, assignee: S.f.assignee !== 'none' ? S.f.assignee : '' })
   const projects = projectPicker(S.f.project && S.f.project !== 'none' ? [S.f.project] : [], () => {})

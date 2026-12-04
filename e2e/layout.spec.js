@@ -215,15 +215,15 @@ for (const width of [320, 390]) {
     await expect(close).toBeInViewport()
     await page.screenshot({ path: info.outputPath('ticket-top.png') })
     expect(await dlg.evaluate(d => { const r = d.getBoundingClientRect(); return [r.left, r.top, r.width, r.height] })).toEqual([0, 0, width, 700])
-    // The top bar holds only History and Close; Delete is at the very end.
-    await expect(dlg.locator('.dlg-top button')).toHaveText(['History', ''])
+    // The top bar holds History, To the latest comments and Close; Delete is at the very end.
+    expect(await dlg.locator('.dlg-top button:visible').evaluateAll(els => els.map(e => e.ariaLabel))).toEqual(['History', 'To the latest comments', 'Close'])
     await expect(del).not.toBeInViewport()
     // The whole title is readable, and no field is small enough for iOS to zoom into.
     expect(await dlg.locator('.title-input').evaluate(e => e.scrollHeight <= e.clientHeight + 1 && e.clientHeight > 40)).toBe(true)
     await dlg.getByRole('button', { name: 'Edit description' }).click()
     const sizes = await dlg.locator('input:not([hidden]), select, textarea').evaluateAll(els => els.map(e => parseFloat(getComputedStyle(e).fontSize)))
     expect(Math.min(...sizes)).toBeGreaterThanOrEqual(16)
-    const targets = await dlg.locator('button').evaluateAll(els => els.map(e => e.getBoundingClientRect()).map(r => Math.min(r.width, r.height)))
+    const targets = await dlg.locator('button:visible').evaluateAll(els => els.map(e => e.getBoundingClientRect()).map(r => Math.min(r.width, r.height)))
     expect(Math.min(...targets)).toBeGreaterThanOrEqual(44)
     await dlg.getByRole('button', { name: 'Cancel' }).click()
     // Only up and down: nothing sticks out sideways, and Close stays on screen at the bottom.
@@ -323,8 +323,8 @@ for (const width of [320, 390, 1200]) {
     await expect(rows.nth(2)).toContainText('created, project: Radiant')
     await page.screenshot({ path: info.outputPath('history.png') })
     expect(await dlg.evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true)
-    // The section starts below the sticky bar, not under it.
-    expect(await dlg.evaluate(d => d.querySelector('.activity-head').getBoundingClientRect().top >= d.querySelector('.dlg-top').getBoundingClientRect().bottom)).toBe(true)
+    // The section starts below the sticky bar and its context line, not under them.
+    expect(await dlg.evaluate(d => d.querySelector('.activity-head').getBoundingClientRect().top >= d.querySelector('.context').getBoundingClientRect().bottom)).toBe(true)
     await dlg.evaluate(d => d.refresh()) // a realtime update keeps the chosen view
     await expect(rows).toHaveCount(3)
     await dlg.locator('.activity-head').getByRole('button', { name: 'All' }).click()
@@ -366,3 +366,31 @@ test('long old and new values do not widen the activity panel', async ({ page })
   await expect(page.locator('#feed')).toContainText('testidea → No project')
   expect(await page.locator('#feed').evaluate(f => f.scrollWidth <= f.clientWidth)).toBe(true)
 })
+
+for (const width of [320, 390, 1200]) {
+  test('a long ticket: one tap to the comment box, the project stays visible, one tap back up at ' + width + 'px', async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 700 })
+    await board(page, [{ ...busyTicket, projects: ['Radiant'] }])
+    await page.locator('.card').click()
+    const dlg = page.locator('#ticket'), context = dlg.locator('.context'), box = dlg.locator('.ticket-main > .composer')
+    await expect(context).toBeHidden() // the title and the projects are on screen
+    await expect(box).not.toBeInViewport()
+    await dlg.getByRole('button', { name: 'To the latest comments' }).click()
+    await expect(box.getByRole('button', { name: 'Comment' })).toBeInViewport({ ratio: 1 })
+    await expect(context).toContainText('Radiant')
+    await expect(context).toContainText(title)
+    await page.screenshot({ path: info.outputPath('context.png') })
+    expect(await dlg.evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true)
+    expect(await dlg.locator('.dlg-top').evaluate(b => [...b.children].every(e => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth }))).toBe(true)
+    await box.locator('textarea').fill('Draft')
+    await context.click()
+    await expect(dlg.locator('.title-input')).toBeInViewport()
+    await expect(context).toBeHidden()
+    await expect(box.locator('textarea')).toHaveValue('Draft')
+    // From the history view it shows the comments again.
+    await dlg.locator('.dlg-top').getByRole('button', { name: 'History' }).click()
+    await dlg.getByRole('button', { name: 'To the latest comments' }).click()
+    await expect(dlg.locator('.timeline > *')).toHaveCount(15)
+    await expect(box.getByRole('button', { name: 'Comment' })).toBeInViewport({ ratio: 1 })
+  })
+}
