@@ -403,6 +403,51 @@ const selects = (t, onchange) => ({
   column: h('select', { name: 'column', onchange }, options(S.board.columns.map(c => [c.slug, colName(c)]), t.column)),
   assignee: h('select', { name: 'assignee', onchange }, options([['', tr('unassigned')], ...S.board.users.map(u => [u.name, (u.kind === 'agent' ? '◆ ' : '') + u.name])], t.assignee)),
 })
+// Tags in a ticket title that choose how the dispatcher runs its agents (~/agent-ops/dispatcher/roles.py), e.g.
+// "[деньги][fable][high] Fix stops". Per kind the first known tag counts; the first word of each list is the one written.
+const AGENT_TAGS = {
+  role: { money: ['деньги', 'money'], analysis: ['анализ', 'analysis'], release: ['сборка', 'release'], code: ['код', 'code'], text: ['текст', 'text'] },
+  model: { fable: ['fable'], opus: ['opus'], sonnet: ['sonnet'], haiku: ['haiku'] },
+  effort: { low: ['low'], medium: ['medium'], high: ['high'], xhigh: ['xhigh'], max: ['max'] },
+}
+const TAG_RE = /\[([^[\]]{1,20})\]/g // as roles.title_tags
+// Python's str.strip() set, which differs from JS trim() (control characters, U+0085, no U+FEFF).
+const PY_SPACE = /^[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g
+const tagKey = (kind, word) => Object.keys(AGENT_TAGS[kind]).find(k => AGENT_TAGS[kind][k].includes(word.replace(PY_SPACE, '').toLowerCase()))
+const URGENT = ['срочно', 'urgent'] // roles.URGENT
+const EFFORTS = Object.keys(AGENT_TAGS.effort)
+// Every tag the dispatcher acts on, except those of one kind, in order.
+const meaningful = (title, except) => [...title.matchAll(TAG_RE)].map(m => m[1].replace(PY_SPACE, '').toLowerCase())
+  .filter(w => URGENT.includes(w) || Object.keys(AGENT_TAGS).some(k => k !== except && tagKey(k, w))).join('\n')
+const titleTag = (title, kind) => { for (const m of title.matchAll(TAG_RE)) { const k = tagKey(kind, m[1]); if (k) return k } return '' }
+// Drops every tag of this kind and puts the chosen one first; the rest of the title is left as it was.
+function withTag(title, kind, key) {
+  const rest = title.replace(TAG_RE, (m, word) => tagKey(kind, word) ? ' ' : m).replace(/ {2,}/g, ' ').trim()
+  const next = ((key ? `[${AGENT_TAGS[kind][key][0]}] ` : '') + rest).trim()
+  if (!next) throw new Error(tr('new.titleRequired')) // the title was only this tag
+  // Odd brackets such as "[[fable]high]" can turn into another tag once one is removed: then leave it to a hand edit.
+  if (titleTag(next, kind) !== key || meaningful(next, kind) !== meaningful(title, kind)) throw new Error(tr('ticket.tagByHand'))
+  return next
+}
+// What each role runs on with the Max plan, first choice first (roles.ROLES). On Pro Fable moves to the end of each list.
+// Keys are those of role_models in the agent settings (roles.SETTING_KEYS): "money/review" is the list for reviews.
+const ROLE_MODELS = {
+  money: [['opus', 'high'], ['fable', 'high']], 'money/review': [['fable', 'high'], ['opus', 'xhigh']],
+  analysis: [['fable', 'high'], ['opus', 'high'], ['sonnet', 'high']], release: [['opus', 'high'], ['fable', 'medium'], ['sonnet', 'high']],
+  code: [['opus', 'medium'], ['sonnet', 'high'], ['fable', 'medium'], ['haiku', 'high']], text: [['sonnet', 'medium'], ['haiku', 'medium'], ['opus', 'low']],
+}
+const MODEL_NAMES = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }
+// A role's list with the first model and effort chosen in Settings (roles.put_first): the model goes first, with the chosen
+// effort, else the list's effort for it, else that of the list's first; without a model only the first effort changes.
+function firstChoice(chain, model, effort) {
+  if (!model) return effort ? [[chain[0][0], effort], ...chain.slice(1)] : chain
+  return [[model, effort || (chain.find(c => c[0] === model) ?? chain[0])[1]], ...chain.filter(c => c[0] !== model)]
+}
+const agentPicks = onpick => ({
+  role: h('select', { name: 'role', onchange: e => onpick('role', e.target.value) }, options([['', tr('agents.auto')], ...Object.keys(AGENT_TAGS.role).map(k => [k, tr('role.' + k)])])),
+  model: h('select', { name: 'model', onchange: e => onpick('model', e.target.value) }, options([['', tr('agents.auto')], ...Object.entries(MODEL_NAMES)])),
+  effort: h('select', { name: 'effort', onchange: e => onpick('effort', e.target.value) }, options([['', tr('agents.auto')], ...Object.keys(AGENT_TAGS.effort).map(k => [k, tr('effort.' + k)])])),
+})
 // A ticket's projects: a flair per project with a remove button, then a picker that adds one. A div, not a <label>:
 // a label would forward clicks on its text to the first remove button.
 function projectPicker(list, onchange) {
@@ -424,13 +469,36 @@ async function openTicket(id) {
   let t
   try { t = await api('GET', '/tickets/' + id) } catch (e) { openId = null; return toast(e.message) }
   if (openId !== id) return
-  const patch = async body => upsert(await api('PATCH', '/tickets/' + id, body))
+  // The reply has no events; the rest of it is the ticket as saved, so the next change starts from it.
+  const patch = async body => { const fresh = await api('PATCH', '/tickets/' + id, body); t = { ...t, ...fresh }; upsert(fresh) }
   const sel = selects(t, attempt(e => patch({ [e.target.name]: e.target.value || null })))
   const projects = projectPicker(projectsOf(t), attempt(next => patch({ projects: next })))
+  // Title saves run one at a time, each from the title the previous one saved: a pick must not undo an edit or another pick.
+  let saving = Promise.resolve()
+  const inTurn = fn => { saving = saving.then(attempt(fn)) }
+  const showTags = (force) => Object.values(agent).forEach(s => { if (force || s !== document.activeElement) s.value = titleTag(t.title, s.name) })
+  const agent = agentPicks((kind, key) => {
+    inTurn(async () => { try { await patch({ title: withTag(t.title, kind, key) }); await dlg.refresh() } finally { showTags(true) } })
+  })
   // A textarea, so a long title wraps instead of being cut off; it still holds one line of text, and Enter saves it.
   const title = h('textarea', { class: 'title-input', rows: 1, 'aria-label': tr('ticket.title'), oninput: () => fitTitle(),
     onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); title.blur() } },
-    onchange: attempt(async () => { const text = title.value.replace(/\s+/g, ' ').trim(); if (text) { title.value = text; fitTitle(); await patch({ title: text }) } }) })
+    onchange: () => {
+      const text = title.value.replace(/\s+/g, ' ').trim(), base = title.dataset.was // read now: a redraw may replace the box before its turn
+      if (!text) return
+      title.value = title.dataset.was = text; fitTitle()
+      inTurn(async () => {
+        // A pick saved after this draft began, whose tag the draft left alone, stays: an edit must not undo a pick.
+        let next = text
+        for (const k of Object.keys(AGENT_TAGS)) {
+          const saved = titleTag(t.title, k)
+          if (titleTag(text, k) === titleTag(base, k) && titleTag(next, k) !== saved) try { next = withTag(next, k, saved) } catch {}
+        }
+        await patch({ title: next })
+        if (title !== document.activeElement) { title.value = title.dataset.was = t.title; fitTitle() }
+        showTags()
+      })
+    } })
   const pill = h('span', { class: 'pill' }), createdBy = h('div', { class: 'dim' }), repo = h('div')
   projects.el.append(repo); projects.el.classList.add('ticket-projects')
   const desc = h('div', { class: 'about' }), linkList = h('div', { class: 'links' }), timeline = h('div', { class: 'timeline' })
@@ -470,6 +538,7 @@ async function openTicket(id) {
     if (title !== document.activeElement || title.value === title.dataset.was) title.value = title.dataset.was = t.title
     fitTitle()
     Object.values(sel).forEach(s => { if (s !== document.activeElement) s.value = t[s.name] || '' })
+    showTags()
     const col = S.board.columns.find(c => c.slug === t.column)
     pill.textContent = col ? colName(col) : t.column
     createdBy.replaceChildren(who(t.created_by), h('div', { class: 'faint' }, tr('ticket.created'), time(t.created_at), tr('ticket.updated'), time(t.updated_at)))
@@ -501,11 +570,13 @@ async function openTicket(id) {
         h('div', { class: 'section-head about' }, tr('ticket.description'), btn('pencil', tr('ticket.editDescription'), editDesc, 'ghost icon sm')), desc,
         activityHead, timeline, comment.el),
       h('div', { class: 'side' }, field(tr('ticket.column'), sel.column), projects.el, field(tr('ticket.assignee'), sel.assignee),
+        ...[[tr('ticket.role'), agent.role], [tr('ticket.model'), agent.model], [tr('ticket.effort'), agent.effort]].map(([label, s]) => Object.assign(field(label, s), { title: tr('ticket.agentHint') })),
         h('div', { class: 'field' }, h('span', {}, tr('ticket.links')), linkList, linkAdd), h('div', { class: 'field' }, h('span', {}, tr('ticket.createdBy')), createdBy)),
       // Far from the close button, so a slip of the thumb can't hit it.
       h('div', { class: 'ticket-delete' }, h('button', { type: 'button', class: 'btn ghost danger',
         onclick: attempt(async () => { if (confirm(tr('ticket.deleteConfirm', { id, title: t.title }))) await api('DELETE', '/tickets/' + id) }) }, icon('trash-2'), tr('ticket.delete'))))))
-  dlg.refresh = async () => { const fresh = await api('GET', '/tickets/' + id); if (openId === id) { render(fresh); showContext() } }
+  // A reply that left before a save and arrived after it is older than what the dialog holds: drop it.
+  dlg.refresh = async () => { const fresh = await api('GET', '/tickets/' + id); if (openId === id && !(fresh.updated_at < t.updated_at)) { render(fresh); showContext() } }
   dlg.onscroll = showContext
   if (!dlg.open) dlg.showModal()
   fitTitle() // it has a height only once it is on screen
@@ -594,7 +665,21 @@ async function renderSettings(keyNotice) {
         row(tr('agents.plan'), tr('agents.planHint'), pick(tr('agents.plan'), agents.plan, [['auto', tr('agents.planAuto')], ['max', 'Max'], ['pro', 'Pro']], v => save({ plan: v }))),
         row(tr('agents.workers'), tr('agents.workersHint'), pick(tr('agents.workers'), agents.max_workers && String(agents.max_workers), ['1', '2', '3', '4'].map(n => [n, n]), v => save({ max_workers: v && +v }))),
         h('div', { class: 'section-head' }, tr('agents.roles')), h('p', { class: 'faint' }, tr('agents.rolesHint')),
-        board.projects.map(p => row(flair(p.name) ?? p.name, null, pick(tr('agents.roleOf', { name: p.name }), agents.project_roles[p.name], roles, v => save({ project_roles: { [p.name]: v } }))))),
+        board.projects.map(p => row(flair(p.name) ?? p.name, null, pick(tr('agents.roleOf', { name: p.name }), agents.project_roles[p.name], roles, v => save({ project_roles: { [p.name]: v } })))),
+        h('div', { class: 'section-head' }, tr('agents.models')), h('p', { class: 'faint' }, tr('agents.modelsHint')),
+        Object.entries(ROLE_MODELS).map(([key, chain]) => {
+          const [role, review] = key.split('/'), name = review ? tr('agents.review', { role: tr('role.' + role) }) : tr('role.' + role)
+          const set = agents.role_models?.[key] ?? {}, model = set.model ?? null, effort = set.effort ?? null
+          // Both halves are read when one changes: a quick second pick must not undo the first while it saves.
+          const picks = {}, both = () => save({ role_models: { [key]: { model: picks.model.value || null, effort: picks.effort.value || null } } })
+          const choose = (label, value, list, part) => (picks[part] = h('select', { 'aria-label': label, value: value ?? '', onchange: both },
+            options([['', tr('agents.auto')], ...list], value ?? '')))
+          return row(h('span', {}, name, ' ', h('span', { class: 'faint' }, `[${AGENT_TAGS.role[role][0]}]`)),
+            h('span', { class: 'chain' }, firstChoice(chain, model, effort).map(([m, e]) => `${MODEL_NAMES[m]} · ${tr('effort.' + e)}`).join(' → ')),
+            h('div', { class: 'picks' }, choose(tr('agents.modelOf', { name }), model, Object.entries(MODEL_NAMES), 'model'),
+              choose(tr('agents.effortOf', { name }), effort, EFFORTS.map(k => [k, tr('effort.' + k)]), 'effort')))
+        }),
+        h('p', { class: 'faint' }, tr('agents.tagsHint'))),
       agents.updated_at && h('p', { class: 'faint' }, tr('agents.updated', { name: agents.updated_by || tr('someone'), when: when(agents.updated_at) }))]
   } else {
     const agent = S.newKind === 'agent'

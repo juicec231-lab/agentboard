@@ -43,7 +43,7 @@ function app({ storageFails = false, languages = ['en-US'], stored = {} } = {}) 
   })
   // Only replace browser-only import and automatic startup; all app logic is unchanged.
   vm.runInContext(i18nSource, context) // a classic script in the page, loaded before the app module
-  vm.runInContext(source.replace(/^import markdownit[^\n]*\n/, '').replace(/\nstart\(\)\s*$/, '\n') + '\nglobalThis.app = { S, card, upsert, matches, refreshIdentity, connect, showAuth, shortLink, linkIcon, switchLang, describe, time, feedItem, i18n, loadBoard, api, renderSettings }', context)
+  vm.runInContext(source.replace(/^import markdownit[^\n]*\n/, '').replace(/\nstart\(\)\s*$/, '\n') + '\nglobalThis.app = { S, card, upsert, matches, refreshIdentity, connect, showAuth, shortLink, linkIcon, switchLang, describe, time, feedItem, i18n, loadBoard, api, renderSettings, titleTag, withTag, ROLE_MODELS, AGENT_TAGS }', context)
   const api = context.app
   api.S.me = { id: 7, name: 'viewer' }; api.S.board = { projects: [], users: [] }
   api.S.f = { q: '', project: '', assignee: '' }
@@ -315,4 +315,71 @@ test('history shows old and new values; events without them look as before', () 
   assert.equal(text(edited({ field: 'links', from: ['https://a.io/1', 'https://a.io/2'], to: ['https://a.io/2', 'https://a.io/1'] })), 'изменил(а) ссылки')
   const long = edited({ field: 'title', from: 'x'.repeat(500), to: 'y' })
   assert.ok(text(long).length < 100); assert.ok(text(long, true).includes('x'.repeat(500))) // the feed is short, the ticket complete
+})
+
+test('role, model and effort pickers read and write only their own tag in the title', () => {
+  const { titleTag, withTag } = app()
+  const t = '[Деньги] [2.0] Fix stops [FABLE] [opus] [xhigh]'
+  assert.deepEqual(['role', 'model', 'effort'].map(k => titleTag(t, k)), ['money', 'fable', 'xhigh']) // the first one counts
+  assert.deepEqual(['role', 'model', 'effort'].map(k => titleTag('Plain [ high ] x', k)), ['', '', 'high'])
+  assert.equal(withTag(t, 'model', 'haiku'), '[haiku] [Деньги] [2.0] Fix stops [xhigh]') // every model tag goes, one comes back
+  assert.equal(withTag(t, 'model', ''), '[Деньги] [2.0] Fix stops [xhigh]')
+  assert.equal(withTag(t, 'role', 'text'), '[текст] [2.0] Fix stops [FABLE] [opus] [xhigh]')
+  assert.equal(withTag(t, 'effort', 'max'), '[max] [Деньги] [2.0] Fix stops [FABLE] [opus]')
+  assert.equal(withTag('Fix', 'effort', 'low'), '[low] Fix')
+  assert.equal(withTag('[money] x', 'role', 'money'), '[деньги] x')
+  assert.equal(withTag('a [maximum] [gpt] b', 'model', 'opus'), '[opus] a [maximum] [gpt] b') // unknown tags are text
+  assert.equal(withTag('[fable] [high]', 'model', 'opus'), '[opus] [high]')
+  assert.throws(() => withTag('[fable]', 'model', ''), /title/i) // an empty title is refused here, not by the server
+  // Read as the dispatcher reads them (Python's strip), and nothing turns into a tag it did not mean.
+  assert.equal(titleTag('[\ufefffable] x', 'model'), '')
+  assert.equal(titleTag('[\x85fable] [\x1fhigh] x', 'model') + titleTag('[\x1fhigh] x', 'effort'), 'fablehigh')
+  assert.equal(withTag('[\x85fable] x', 'model', ''), 'x')
+  assert.throws(() => withTag('[[fable]high] x', 'model', 'opus'), /by hand/)
+  assert.throws(() => withTag('[fable][[high]max] x', 'effort', ''), /by hand/)
+  assert.equal(withTag('a\tb  [opus] c', 'model', 'fable'), '[fable] a\tb c') // only the spaces the tag leaves go
+  assert.throws(() => withTag('[' + ' '.repeat(15) + 'urgent] fix [opus]', 'model', 'fable'), /by hand/) // would become [ urgent]
+  assert.equal(withTag('[2.0  beta] [srochno] x [opus]', 'model', 'fable'), '[fable] [2.0 beta] [srochno] x') // other text may change
+  for (const kind of ['role', 'model', 'effort']) for (const title of [t, 'x', '[opus] y'])
+    for (const key of ['', ...Object.keys(app().AGENT_TAGS[kind])]) assert.equal(titleTag(withTag(title, kind, key), kind), key, `${kind} ${key} ${title}`)
+})
+
+const labelled = (el, re) => el instanceof Element ? [...(re.test(el['aria-label'] ?? '') ? [el] : []), ...el.children.flatMap(k => labelled(k, re))] : []
+
+test('settings list the models of every role with their tags and translated efforts', async () => {
+  const a = app({ languages: ['ru'] }), sdlg = a.document.querySelector('#settings')
+  a.respond(200, Object.assign([], { columns: [], projects: [], plan: null, max_workers: null, project_roles: {}, updated_at: null }))
+  a.S.tab = 'agents'
+  await a.renderSettings()
+  const text = sdlg.textContent
+  assert.match(text, /Модели по ролям/)
+  assert.match(text, /Деньги: проверка \[деньги\]Fable · высокая → Opus · очень высокая/)
+  assert.match(text, /Текст \[текст\]Sonnet · средняя → Haiku · средняя → Opus · низкая/)
+  assert.match(text, /\[fable\] \[opus\]/)
+  assert.equal(Object.keys(a.ROLE_MODELS).length, 6)
+  assert.equal(labelled(sdlg, /^Первая модель/).length, 6)
+})
+
+test('settings show the first model and effort the owner chose, and the list that follows', async () => {
+  const a = app({ languages: ['ru'] }), sdlg = a.document.querySelector('#settings')
+  a.respond(200, Object.assign([], { columns: [], projects: [], plan: null, max_workers: null, project_roles: {}, updated_at: null,
+    role_models: { code: { model: 'fable', effort: 'xhigh' }, text: { model: null, effort: 'high' }, 'money/review': { model: 'haiku', effort: null } } }))
+  a.S.tab = 'agents'
+  await a.renderSettings()
+  const text = sdlg.textContent
+  assert.match(text, /Код \[код\]Fable · очень высокая → Opus · средняя → Sonnet · высокая → Haiku · высокая/)
+  assert.match(text, /Текст \[текст\]Sonnet · высокая → Haiku · средняя → Opus · низкая/)
+  assert.match(text, /Деньги: проверка \[деньги\]Haiku · высокая → Fable · высокая → Opus · очень высокая/)
+  assert.match(text, /Деньги \[деньги\]Opus · высокая → Fable · высокая/) // not chosen: as built in
+  const picked = re => labelled(sdlg, re)[0].children.find(o => 'selected' in o).value
+  assert.deepEqual([picked(/^Первая модель для роли Код$/), picked(/^Глубина для роли Код$/), picked(/^Первая модель для роли Текст$/), picked(/^Глубина для роли Текст$/)],
+    ['fable', 'xhigh', '', 'high'])
+  // A pick sends both halves as they stand now: here the model was changed a moment ago and its save has not redrawn yet.
+  const [model, effort] = [labelled(sdlg, /^Первая модель для роли Код$/)[0], labelled(sdlg, /^Глубина для роли Код$/)[0]]
+  assert.deepEqual([model.value, effort.value], ['fable', 'xhigh'])
+  model.value = 'opus'; effort.value = 'low'
+  a.respond(200, {})
+  await effort.dispatch('change', { target: effort })
+  const sent = a.requests.find(([url, o]) => url.endsWith('/agent-settings') && o?.method === 'PATCH')
+  assert.deepEqual(JSON.parse(sent[1].body), { role_models: { code: { model: 'opus', effort: 'low' } } })
 })

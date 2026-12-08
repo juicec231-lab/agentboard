@@ -14,7 +14,7 @@ const ticket42 = { id: 42, title, column: 'in-progress', project, projects: [pro
 
 async function board(page, list = [ticket42]) {
   const tickets = new Map(list.map(t => [t.id, { ...t, updated_at: new Date().toISOString() }]))
-  const agents = { plan: null, max_workers: null, project_roles: {}, updated_by: null, updated_at: null }
+  const agents = { plan: null, max_workers: null, project_roles: {}, role_models: {}, updated_by: null, updated_at: null }
   await page.route('http://board.test/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname, one = /^\/api\/tickets\/(\d+)$/.exec(path)
     if (path === '/api/me') return route.fulfill({ json: { id: 7, name: user } })
@@ -23,8 +23,9 @@ async function board(page, list = [ticket42]) {
     if (path === '/api/users') return route.fulfill({ json: [] })
     if (path === '/api/agent-settings') {
       if (route.request().method() === 'PATCH') {
-        const { project_roles, ...rest } = route.request().postDataJSON()
+        const { project_roles, role_models, ...rest } = route.request().postDataJSON()
         Object.assign(agents, rest, { updated_by: 'owner', updated_at: new Date().toISOString() }); Object.assign(agents.project_roles, project_roles)
+        Object.assign(agents.role_models, role_models)
       }
       return route.fulfill({ json: agents })
     }
@@ -352,10 +353,77 @@ for (const width of [320, 390, 1200]) {
     expect(await save('Воркеров одновременно', '2')).toEqual({ max_workers: 2 })
     expect(await save('Роль для Radiant', 'money')).toEqual({ project_roles: { Radiant: 'money' } })
     expect(await save('Тариф Claude', '')).toEqual({ plan: null })
+    expect(await save('Первая модель для роли Код', 'fable')).toEqual({ role_models: { code: { model: 'fable', effort: null } } })
+    expect(await save('Глубина для роли Код', 'xhigh')).toEqual({ role_models: { code: { model: 'fable', effort: 'xhigh' } } })
+    await expect(dlg).toContainText('Fable · очень высокая → Opus · средняя')
     await expect(dlg).toContainText('Последнее изменение: owner')
+    expect(await dlg.evaluate(d => Math.min(...[...d.querySelectorAll('.agents .item > .grow')].map(e => e.getBoundingClientRect().width)))).toBeGreaterThan(60)
     await page.screenshot({ path: info.outputPath('agents.png') })
     expect(await dlg.evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true)
     await expect(dlg.getByRole('button', { name: 'Закрыть' })).toBeInViewport()
+    await dlg.getByLabel('Глубина для роли Код').scrollIntoViewIfNeeded()
+    await expect(dlg.getByLabel('Глубина для роли Код')).toBeInViewport()
+    await page.screenshot({ path: info.outputPath('models.png') })
+    expect(await dlg.evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true)
+  })
+}
+
+for (const width of [320, 1200]) {
+  test('role, model and effort pickers write their tag into the title at ' + width + 'px', async ({ page }, info) => {
+    test.setTimeout(60_000) // many saves, some of them slowed down on purpose
+    await page.setViewportSize({ width, height: 800 })
+    await page.addInitScript(() => localStorage.setItem('lang', 'ru'))
+    await board(page, [{ ...ticket42, title: '[opus] Fix stops' }])
+    await page.locator('.card').click()
+    const dlg = page.locator('#ticket')
+    const pick = async (label, value) => {
+      const sent = page.waitForRequest(r => r.method() === 'PATCH')
+      await dlg.getByRole('combobox', { name: label, exact: true }).selectOption(value)
+      return (await sent).postDataJSON()
+    }
+    await expect(dlg.getByRole('combobox', { name: 'Модель', exact: true })).toHaveValue('opus')
+    expect(await pick('Модель', 'fable')).toEqual({ title: '[fable] Fix stops' })
+    await expect(dlg.locator('.title-input')).toHaveValue('[fable] Fix stops')
+    expect(await pick('Глубина', 'max')).toEqual({ title: '[max] [fable] Fix stops' })
+    expect(await pick('Роль', 'money')).toEqual({ title: '[деньги] [max] [fable] Fix stops' })
+    expect(await pick('Модель', '')).toEqual({ title: '[деньги] [max] Fix stops' })
+    await expect(dlg.getByRole('combobox', { name: 'Модель', exact: true })).toHaveValue('')
+    await expect(dlg.getByRole('combobox', { name: 'Глубина', exact: true })).toHaveValue('max')
+    // Two quick picks, the second before the first is saved: both tags end up in the title.
+    await page.route('http://board.test/api/tickets/42', async r => { if (r.request().method() === 'PATCH') await new Promise(ok => setTimeout(ok, 400)); await r.fallback() })
+    await dlg.getByRole('combobox', { name: 'Модель', exact: true }).selectOption('sonnet')
+    await dlg.getByRole('combobox', { name: 'Глубина', exact: true }).selectOption('low')
+    await expect(dlg.locator('.title-input')).toHaveValue('[low] [sonnet] [деньги] Fix stops')
+    // A saved title edit is where the next pick starts, even with no realtime update in between.
+    await dlg.locator('.title-input').fill('[low] [sonnet] [деньги] Fix all the stops')
+    await dlg.locator('.title-input').press('Enter')
+    await expect.poll(() => page.evaluate(() => document.querySelector('#ticket .title-input').value)).toBe('[low] [sonnet] [деньги] Fix all the stops')
+    expect(await pick('Модель', 'fable')).toEqual({ title: '[fable] [low] [деньги] Fix all the stops' })
+    await expect(dlg.locator('.title-input')).toHaveValue('[fable] [low] [деньги] Fix all the stops') // saved: nothing in flight
+    // A title edit made while a pick is still saving keeps the picked tag. The pick's save is held until the edit is done.
+    let release
+    const held = new Promise(ok => { release = ok })
+    const hold = async r => { if (r.request().method() === 'PATCH') await held; await r.fallback() }
+    await page.route('http://board.test/api/tickets/42', hold)
+    const picked = page.waitForRequest(r => r.method() === 'PATCH')
+    await dlg.getByRole('combobox', { name: 'Модель', exact: true }).selectOption('opus')
+    await picked
+    await dlg.locator('.title-input').fill('[fable] [low] [деньги] Fix every stop')
+    await dlg.locator('.title-input').press('Enter')
+    release()
+    await page.unroute('http://board.test/api/tickets/42', hold)
+    await expect(dlg.locator('.title-input')).toHaveValue('[opus] [low] [деньги] Fix every stop')
+    await expect(dlg.getByRole('combobox', { name: 'Модель', exact: true })).toHaveValue('opus')
+    // A pick the board refuses puts the picker back to what the title says.
+    await dlg.locator('.title-input').fill('[haiku]')
+    await dlg.locator('.title-input').press('Enter')
+    await dlg.getByRole('combobox', { name: 'Модель', exact: true }).selectOption('')
+    await expect(page.locator('.toast').last()).toContainText('Укажите заголовок')
+    await expect(dlg.getByRole('combobox', { name: 'Модель', exact: true })).toHaveValue('haiku')
+    // On a phone the pickers come with the other fields, before the activity.
+    if (width < 721) expect(await dlg.evaluate(d => d.querySelector('label.field:has(select[name=model])').getBoundingClientRect().top < d.querySelector('.activity-head').getBoundingClientRect().top)).toBe(true)
+    await page.screenshot({ path: info.outputPath('pickers.png') })
+    expect(await dlg.evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true)
   })
 }
 
