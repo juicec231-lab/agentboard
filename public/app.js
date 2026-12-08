@@ -670,9 +670,10 @@ async function renderSettings(keyNotice) {
         Object.entries(ROLE_MODELS).map(([key, chain]) => {
           const [role, review] = key.split('/'), name = review ? tr('agents.review', { role: tr('role.' + role) }) : tr('role.' + role)
           const set = agents.role_models?.[key] ?? {}, model = set.model ?? null, effort = set.effort ?? null
-          const choose = (label, value, list, part) => h('select', { 'aria-label': label,
-            onchange: e => save({ role_models: { [key]: { model, effort, [part]: e.target.value || null } } }) },
-          options([['', tr('agents.auto')], ...list], value ?? ''))
+          // Both halves are read when one changes: a quick second pick must not undo the first while it saves.
+          const picks = {}, both = () => save({ role_models: { [key]: { model: picks.model.value || null, effort: picks.effort.value || null } } })
+          const choose = (label, value, list, part) => (picks[part] = h('select', { 'aria-label': label, value: value ?? '', onchange: both },
+            options([['', tr('agents.auto')], ...list], value ?? '')))
           return row(h('span', {}, name, ' ', h('span', { class: 'faint' }, `[${AGENT_TAGS.role[role][0]}]`)),
             h('span', { class: 'chain' }, firstChoice(chain, model, effort).map(([m, e]) => `${MODEL_NAMES[m]} · ${tr('effort.' + e)}`).join(' → ')),
             h('div', { class: 'picks' }, choose(tr('agents.modelOf', { name }), model, Object.entries(MODEL_NAMES), 'model'),

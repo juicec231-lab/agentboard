@@ -374,10 +374,12 @@ test('settings show the first model and effort the owner chose, and the list tha
   const picked = re => labelled(sdlg, re)[0].children.find(o => 'selected' in o).value
   assert.deepEqual([picked(/^Первая модель для роли Код$/), picked(/^Глубина для роли Код$/), picked(/^Первая модель для роли Текст$/), picked(/^Глубина для роли Текст$/)],
     ['fable', 'xhigh', '', 'high'])
-  // A pick sends both halves of that role, so the other half stays as it was.
-  const sel = labelled(sdlg, /^Глубина для роли Код$/)[0]
+  // A pick sends both halves as they stand now: here the model was changed a moment ago and its save has not redrawn yet.
+  const [model, effort] = [labelled(sdlg, /^Первая модель для роли Код$/)[0], labelled(sdlg, /^Глубина для роли Код$/)[0]]
+  assert.deepEqual([model.value, effort.value], ['fable', 'xhigh'])
+  model.value = 'opus'; effort.value = 'low'
   a.respond(200, {})
-  await sel.dispatch('change', { target: { value: 'low' } })
+  await effort.dispatch('change', { target: effort })
   const sent = a.requests.find(([url, o]) => url.endsWith('/agent-settings') && o?.method === 'PATCH')
-  assert.deepEqual(JSON.parse(sent[1].body), { role_models: { code: { model: 'fable', effort: 'low' } } })
+  assert.deepEqual(JSON.parse(sent[1].body), { role_models: { code: { model: 'opus', effort: 'low' } } })
 })
