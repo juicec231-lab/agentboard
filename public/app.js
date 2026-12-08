@@ -415,6 +415,7 @@ const TAG_RE = /\[([^[\]]{1,20})\]/g // as roles.title_tags
 const PY_SPACE = /^[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g
 const tagKey = (kind, word) => Object.keys(AGENT_TAGS[kind]).find(k => AGENT_TAGS[kind][k].includes(word.replace(PY_SPACE, '').toLowerCase()))
 const URGENT = ['срочно', 'urgent'] // roles.URGENT
+const EFFORTS = Object.keys(AGENT_TAGS.effort)
 // Every tag the dispatcher acts on, except those of one kind, in order.
 const meaningful = (title, except) => [...title.matchAll(TAG_RE)].map(m => m[1].replace(PY_SPACE, '').toLowerCase())
   .filter(w => URGENT.includes(w) || Object.keys(AGENT_TAGS).some(k => k !== except && tagKey(k, w))).join('\n')
@@ -429,12 +430,19 @@ function withTag(title, kind, key) {
   return next
 }
 // What each role runs on with the Max plan, first choice first (roles.ROLES). On Pro Fable moves to the end of each list.
+// Keys are those of role_models in the agent settings (roles.SETTING_KEYS): "money/review" is the list for reviews.
 const ROLE_MODELS = {
-  money: [['opus', 'high'], ['fable', 'high']], moneyReview: [['fable', 'high'], ['opus', 'xhigh']],
+  money: [['opus', 'high'], ['fable', 'high']], 'money/review': [['fable', 'high'], ['opus', 'xhigh']],
   analysis: [['fable', 'high'], ['opus', 'high'], ['sonnet', 'high']], release: [['opus', 'high'], ['fable', 'medium'], ['sonnet', 'high']],
   code: [['opus', 'medium'], ['sonnet', 'high'], ['fable', 'medium'], ['haiku', 'high']], text: [['sonnet', 'medium'], ['haiku', 'medium'], ['opus', 'low']],
 }
 const MODEL_NAMES = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }
+// A role's list with the first model and effort chosen in Settings (roles.put_first): the model goes first, with the chosen
+// effort, else the list's effort for it, else that of the list's first; without a model only the first effort changes.
+function firstChoice(chain, model, effort) {
+  if (!model) return effort ? [[chain[0][0], effort], ...chain.slice(1)] : chain
+  return [[model, effort || (chain.find(c => c[0] === model) ?? chain[0])[1]], ...chain.filter(c => c[0] !== model)]
+}
 const agentPicks = onpick => ({
   role: h('select', { name: 'role', onchange: e => onpick('role', e.target.value) }, options([['', tr('agents.auto')], ...Object.keys(AGENT_TAGS.role).map(k => [k, tr('role.' + k)])])),
   model: h('select', { name: 'model', onchange: e => onpick('model', e.target.value) }, options([['', tr('agents.auto')], ...Object.entries(MODEL_NAMES)])),
@@ -659,8 +667,17 @@ async function renderSettings(keyNotice) {
         h('div', { class: 'section-head' }, tr('agents.roles')), h('p', { class: 'faint' }, tr('agents.rolesHint')),
         board.projects.map(p => row(flair(p.name) ?? p.name, null, pick(tr('agents.roleOf', { name: p.name }), agents.project_roles[p.name], roles, v => save({ project_roles: { [p.name]: v } })))),
         h('div', { class: 'section-head' }, tr('agents.models')), h('p', { class: 'faint' }, tr('agents.modelsHint')),
-        Object.entries(ROLE_MODELS).map(([role, chain]) => row(role === 'moneyReview' ? tr('agents.review', { role: tr('role.money') }) : tr('role.' + role),
-          `[${AGENT_TAGS.role[role === 'moneyReview' ? 'money' : role][0]}]`, h('span', { class: 'chain' }, chain.map(([m, e]) => `${MODEL_NAMES[m]} · ${tr('effort.' + e)}`).join(' → ')))),
+        Object.entries(ROLE_MODELS).map(([key, chain]) => {
+          const [role, review] = key.split('/'), name = review ? tr('agents.review', { role: tr('role.' + role) }) : tr('role.' + role)
+          const set = agents.role_models?.[key] ?? {}, model = set.model ?? null, effort = set.effort ?? null
+          const choose = (label, value, list, part) => h('select', { 'aria-label': label,
+            onchange: e => save({ role_models: { [key]: { model, effort, [part]: e.target.value || null } } }) },
+          options([['', tr('agents.auto')], ...list], value ?? ''))
+          return row(h('span', {}, name, ' ', h('span', { class: 'faint' }, `[${AGENT_TAGS.role[role][0]}]`)),
+            h('span', { class: 'chain' }, firstChoice(chain, model, effort).map(([m, e]) => `${MODEL_NAMES[m]} · ${tr('effort.' + e)}`).join(' → ')),
+            h('div', { class: 'picks' }, choose(tr('agents.modelOf', { name }), model, Object.entries(MODEL_NAMES), 'model'),
+              choose(tr('agents.effortOf', { name }), effort, EFFORTS.map(k => [k, tr('effort.' + k)]), 'effort')))
+        }),
         h('p', { class: 'faint' }, tr('agents.tagsHint'))),
       agents.updated_at && h('p', { class: 'faint' }, tr('agents.updated', { name: agents.updated_by || tr('someone'), when: when(agents.updated_at) }))]
   } else {

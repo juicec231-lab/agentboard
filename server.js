@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS files(name TEXT PRIMARY KEY, original TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS agent_settings(id INTEGER PRIMARY KEY CHECK(id=1), plan TEXT, max_workers INTEGER,
   updated_by INTEGER REFERENCES users ON DELETE SET NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS project_roles(project_id INTEGER PRIMARY KEY REFERENCES projects ON DELETE CASCADE, role TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS role_models(role TEXT PRIMARY KEY, model TEXT, effort TEXT);
 `)
 // v1: a ticket can carry several projects (ticket_projects, in order). tickets.project_id keeps the first one,
 // so an older build still shows the main project after a rollback.
@@ -234,15 +235,20 @@ function updateTicket(id, b, me) {
 // --- agent settings: chosen by a human, read by the dispatcher. Names and values are those of its config.json.
 // null (or a project missing from project_roles) means "not set here": the dispatcher keeps its own value.
 const PLANS = ['auto', 'max', 'pro'], MAX_WORKERS = 4, ROLES = ['money', 'analysis', 'release', 'code', 'text']
+// role_models: the first model and effort of a role's list (roles.SETTING_KEYS); "money/review" is the list for reviews.
+const ROLE_KEYS = ['money', 'money/review', 'analysis', 'release', 'code', 'text']
+const MODELS = ['fable', 'opus', 'sonnet', 'haiku'], EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 function agentSettings() {
   const s = q('SELECT s.plan, s.max_workers, u.name AS updated_by, s.updated_at FROM agent_settings s LEFT JOIN users u ON u.id=s.updated_by').get()
   return { plan: s?.plan ?? null, max_workers: s?.max_workers ?? null,
     project_roles: Object.fromEntries(q('SELECT p.name, r.role FROM project_roles r JOIN projects p ON p.id=r.project_id ORDER BY p.name').all().map(r => [r.name, r.role])),
+    role_models: Object.fromEntries(q('SELECT role, model, effort FROM role_models').all()
+      .sort((a, b) => ROLE_KEYS.indexOf(a.role) - ROLE_KEYS.indexOf(b.role)).map(r => [r.role, { model: r.model, effort: r.effort }])),
     updated_by: s?.updated_by ?? null, updated_at: iso(s?.updated_at) }
 }
 function updateAgentSettings(b, me) {
-  const cur = agentSettings(), { plan = cur.plan, max_workers = cur.max_workers, project_roles = {} } = b
-  for (const k of Object.keys(b)) need(['plan', 'max_workers', 'project_roles'].includes(k), 400, `unknown setting "${k}"`)
+  const cur = agentSettings(), { plan = cur.plan, max_workers = cur.max_workers, project_roles = {}, role_models = {} } = b
+  for (const k of Object.keys(b)) need(['plan', 'max_workers', 'project_roles', 'role_models'].includes(k), 400, `unknown setting "${k}"`)
   need(plan === null || PLANS.includes(plan), 400, `plan must be one of ${PLANS.join(', ')} or null`)
   need(max_workers === null || (Number.isInteger(max_workers) && max_workers >= 1 && max_workers <= MAX_WORKERS), 400, `max_workers must be 1-${MAX_WORKERS} or null`)
   need(project_roles && typeof project_roles === 'object' && !Array.isArray(project_roles), 400, 'project_roles must be an object of project names and roles')
@@ -250,11 +256,22 @@ function updateAgentSettings(b, me) {
     need(role === null || ROLES.includes(role), 400, `role must be one of ${ROLES.join(', ')} or null`)
     return [getProject(name).id, role]
   })
+  need(role_models && typeof role_models === 'object' && !Array.isArray(role_models), 400, 'role_models must be an object of roles and {model, effort}')
+  const models = Object.entries(role_models).map(([role, v]) => {
+    need(ROLE_KEYS.includes(role), 400, `role_models: role must be one of ${ROLE_KEYS.join(', ')}`)
+    need(v === null || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every(k => k === 'model' || k === 'effort')), 400,
+      'role_models: each value is {model, effort} or null')
+    const { model = null, effort = null } = v ?? {}
+    need(model === null || MODELS.includes(model), 400, `model must be one of ${MODELS.join(', ')} or null`)
+    need(effort === null || EFFORTS.includes(effort), 400, `effort must be one of ${EFFORTS.join(', ')} or null`)
+    return [role, model, effort]
+  })
   if (!Object.keys(b).length) return cur
   tx(() => {
     q(`INSERT INTO agent_settings(id,plan,max_workers,updated_by,updated_at) VALUES (1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
       plan=excluded.plan, max_workers=excluded.max_workers, updated_by=excluded.updated_by, updated_at=excluded.updated_at`).run(plan, max_workers, me.id, Date.now())
     for (const [id, role] of roles) role ? q('INSERT OR REPLACE INTO project_roles(project_id,role) VALUES (?,?)').run(id, role) : q('DELETE FROM project_roles WHERE project_id=?').run(id)
+    for (const [role, model, effort] of models) model || effort ? q('INSERT OR REPLACE INTO role_models(role,model,effort) VALUES (?,?,?)').run(role, model, effort) : q('DELETE FROM role_models WHERE role=?').run(role)
   })
   return agentSettings()
 }

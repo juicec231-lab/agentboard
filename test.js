@@ -335,7 +335,7 @@ test('history keeps who changed what, with old and new values', async () => {
 
 test('agent settings: humans write, agents read', async () => {
   const p = '/api/agent-settings', get = async () => (await req('GET', p, { auth: key })).data
-  const empty = { plan: null, max_workers: null, project_roles: {}, updated_by: null, updated_at: null }
+  const empty = { plan: null, max_workers: null, project_roles: {}, role_models: {}, updated_by: null, updated_at: null }
   assert.deepEqual(await get(), empty)
   assert.equal((await req('GET', p)).status, 401)
   assert.equal((await req('PATCH', p, { body: { plan: 'max' } })).status, 401)
@@ -366,6 +366,29 @@ test('agent settings: humans write, agents read', async () => {
   assert.deepEqual([r.plan, r.max_workers, r.project_roles], ['pro', null, { 'Roles 2': 'money' }])
   assert.equal((await req('DELETE', '/api/projects/Roles%202', { auth: human })).status, 200)
   assert.deepEqual((await get()).project_roles, {})
+})
+
+test('agent settings: first model and effort of each role', async () => {
+  const p = '/api/agent-settings', get = async () => (await req('GET', p, { auth: key })).data
+  const patch = body => req('PATCH', p, { auth: human, body })
+  assert.equal((await req('PATCH', p, { auth: key, body: { role_models: { code: { model: 'fable' } } } })).status, 403)
+  let r = await patch({ role_models: { text: { model: 'haiku', effort: 'low' }, code: { model: 'fable' }, 'money/review': { effort: 'max' } } })
+  assert.equal(r.status, 200)
+  // In the order of the table, whatever order they were sent in; a missing half is null ("Auto").
+  assert.deepEqual(Object.entries(r.data.role_models), [['money/review', { model: null, effort: 'max' }], ['code', { model: 'fable', effort: null }], ['text', { model: 'haiku', effort: 'low' }]])
+  const saved = await get()
+  for (const body of [{ role_models: [] }, { role_models: null }, { role_models: 'code' }, { role_models: { boss: { model: 'opus' } } }, { role_models: { 'code/review': { model: 'opus' } } },
+    { role_models: { code: { model: 'gpt' } } }, { role_models: { code: { model: 'Fable' } } }, { role_models: { code: { effort: 'ultra' } } }, { role_models: { code: ['fable', 'high'] } },
+    { role_models: { code: 'fable' } }, { role_models: { code: { model: 'fable', extra: 1 } } }, { role_models: { text: null, code: { model: 'x' } } }]) {
+    assert.equal((await patch(body)).status, 400, JSON.stringify(body))
+    assert.deepEqual(await get(), saved) // a refused write changes nothing, also the valid half of it
+  }
+  // Only named roles change; null, or both halves null, is "Auto" again; other settings stay.
+  assert.equal((await patch({ plan: 'max' })).status, 200)
+  r = await patch({ role_models: { text: null, 'money/review': { model: null, effort: null }, code: { model: 'opus', effort: 'xhigh' } } })
+  assert.deepEqual([r.data.plan, r.data.role_models], ['max', { code: { model: 'opus', effort: 'xhigh' } }])
+  r = await patch({ role_models: { code: null } })
+  assert.deepEqual(r.data.role_models, {})
 })
 
 test('migration: an existing board keeps every ticket\'s project and gets External block', async () => {

@@ -344,6 +344,8 @@ test('role, model and effort pickers read and write only their own tag in the ti
     for (const key of ['', ...Object.keys(app().AGENT_TAGS[kind])]) assert.equal(titleTag(withTag(title, kind, key), kind), key, `${kind} ${key} ${title}`)
 })
 
+const labelled = (el, re) => el instanceof Element ? [...(re.test(el['aria-label'] ?? '') ? [el] : []), ...el.children.flatMap(k => labelled(k, re))] : []
+
 test('settings list the models of every role with their tags and translated efforts', async () => {
   const a = app({ languages: ['ru'] }), sdlg = a.document.querySelector('#settings')
   a.respond(200, Object.assign([], { columns: [], projects: [], plan: null, max_workers: null, project_roles: {}, updated_at: null }))
@@ -351,8 +353,31 @@ test('settings list the models of every role with their tags and translated effo
   await a.renderSettings()
   const text = sdlg.textContent
   assert.match(text, /Модели по ролям/)
-  assert.match(text, /Деньги: проверка\[деньги\]Fable · высокая → Opus · очень высокая/)
-  assert.match(text, /Текст\[текст\]Sonnet · средняя → Haiku · средняя → Opus · низкая/)
+  assert.match(text, /Деньги: проверка \[деньги\]Fable · высокая → Opus · очень высокая/)
+  assert.match(text, /Текст \[текст\]Sonnet · средняя → Haiku · средняя → Opus · низкая/)
   assert.match(text, /\[fable\] \[opus\]/)
   assert.equal(Object.keys(a.ROLE_MODELS).length, 6)
+  assert.equal(labelled(sdlg, /^Первая модель/).length, 6)
+})
+
+test('settings show the first model and effort the owner chose, and the list that follows', async () => {
+  const a = app({ languages: ['ru'] }), sdlg = a.document.querySelector('#settings')
+  a.respond(200, Object.assign([], { columns: [], projects: [], plan: null, max_workers: null, project_roles: {}, updated_at: null,
+    role_models: { code: { model: 'fable', effort: 'xhigh' }, text: { model: null, effort: 'high' }, 'money/review': { model: 'haiku', effort: null } } }))
+  a.S.tab = 'agents'
+  await a.renderSettings()
+  const text = sdlg.textContent
+  assert.match(text, /Код \[код\]Fable · очень высокая → Opus · средняя → Sonnet · высокая → Haiku · высокая/)
+  assert.match(text, /Текст \[текст\]Sonnet · высокая → Haiku · средняя → Opus · низкая/)
+  assert.match(text, /Деньги: проверка \[деньги\]Haiku · высокая → Fable · высокая → Opus · очень высокая/)
+  assert.match(text, /Деньги \[деньги\]Opus · высокая → Fable · высокая/) // not chosen: as built in
+  const picked = re => labelled(sdlg, re)[0].children.find(o => 'selected' in o).value
+  assert.deepEqual([picked(/^Первая модель для роли Код$/), picked(/^Глубина для роли Код$/), picked(/^Первая модель для роли Текст$/), picked(/^Глубина для роли Текст$/)],
+    ['fable', 'xhigh', '', 'high'])
+  // A pick sends both halves of that role, so the other half stays as it was.
+  const sel = labelled(sdlg, /^Глубина для роли Код$/)[0]
+  a.respond(200, {})
+  await sel.dispatch('change', { target: { value: 'low' } })
+  const sent = a.requests.find(([url, o]) => url.endsWith('/agent-settings') && o?.method === 'PATCH')
+  assert.deepEqual(JSON.parse(sent[1].body), { role_models: { code: { model: 'fable', effort: 'low' } } })
 })

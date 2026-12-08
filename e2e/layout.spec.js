@@ -14,7 +14,7 @@ const ticket42 = { id: 42, title, column: 'in-progress', project, projects: [pro
 
 async function board(page, list = [ticket42]) {
   const tickets = new Map(list.map(t => [t.id, { ...t, updated_at: new Date().toISOString() }]))
-  const agents = { plan: null, max_workers: null, project_roles: {}, updated_by: null, updated_at: null }
+  const agents = { plan: null, max_workers: null, project_roles: {}, role_models: {}, updated_by: null, updated_at: null }
   await page.route('http://board.test/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname, one = /^\/api\/tickets\/(\d+)$/.exec(path)
     if (path === '/api/me') return route.fulfill({ json: { id: 7, name: user } })
@@ -23,8 +23,9 @@ async function board(page, list = [ticket42]) {
     if (path === '/api/users') return route.fulfill({ json: [] })
     if (path === '/api/agent-settings') {
       if (route.request().method() === 'PATCH') {
-        const { project_roles, ...rest } = route.request().postDataJSON()
+        const { project_roles, role_models, ...rest } = route.request().postDataJSON()
         Object.assign(agents, rest, { updated_by: 'owner', updated_at: new Date().toISOString() }); Object.assign(agents.project_roles, project_roles)
+        Object.assign(agents.role_models, role_models)
       }
       return route.fulfill({ json: agents })
     }
@@ -352,11 +353,18 @@ for (const width of [320, 390, 1200]) {
     expect(await save('Воркеров одновременно', '2')).toEqual({ max_workers: 2 })
     expect(await save('Роль для Radiant', 'money')).toEqual({ project_roles: { Radiant: 'money' } })
     expect(await save('Тариф Claude', '')).toEqual({ plan: null })
+    expect(await save('Первая модель для роли Код', 'fable')).toEqual({ role_models: { code: { model: 'fable', effort: null } } })
+    expect(await save('Глубина для роли Код', 'xhigh')).toEqual({ role_models: { code: { model: 'fable', effort: 'xhigh' } } })
+    await expect(dlg).toContainText('Fable · очень высокая → Opus · средняя')
     await expect(dlg).toContainText('Последнее изменение: owner')
     expect(await dlg.evaluate(d => Math.min(...[...d.querySelectorAll('.agents .item > .grow')].map(e => e.getBoundingClientRect().width)))).toBeGreaterThan(60)
     await page.screenshot({ path: info.outputPath('agents.png') })
     expect(await dlg.evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true)
     await expect(dlg.getByRole('button', { name: 'Закрыть' })).toBeInViewport()
+    await dlg.getByLabel('Глубина для роли Код').scrollIntoViewIfNeeded()
+    await expect(dlg.getByLabel('Глубина для роли Код')).toBeInViewport()
+    await page.screenshot({ path: info.outputPath('models.png') })
+    expect(await dlg.evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true)
   })
 }
 

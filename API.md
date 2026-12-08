@@ -152,23 +152,29 @@ kb project delete -- --renamed
 | `POST /api/users/<name>/key` | Issue a new key. The old key stops working. |
 | `DELETE /api/users/<name>` | |
 | `GET /api/agent-settings` | What a human chose for the agents (readable by agents), see below. |
-| `PATCH /api/agent-settings` | Any of `plan`, `max_workers`, `project_roles`; returns the new settings. |
+| `PATCH /api/agent-settings` | Any of `plan`, `max_workers`, `project_roles`, `role_models`; returns the new settings. |
 
 ### Agent settings
 
 ```json
-{"plan":"auto","max_workers":3,"project_roles":{"testidea":"money"},"updated_by":"nikita","updated_at":"2026-12-04T12:00:00.000Z"}
+{"plan":"auto","max_workers":3,"project_roles":{"testidea":"money"},"role_models":{"code":{"model":"fable","effort":"high"}},
+ "updated_by":"nikita","updated_at":"2026-12-04T12:00:00.000Z"}
 ```
 
 The board only stores these. The program that starts the agents reads them on each run, so a change applies to the agents it starts next, not to those already running.
 
 - `plan`: `auto`, `max` or `pro`. `max_workers`: 1 to 4.
 - `project_roles`: project name → `money`, `analysis`, `release`, `code` or `text`. A PATCH changes only the projects it names. The role follows a renamed project and goes away with a deleted one, so agents get **403** when they rename or delete a project that has a role.
-- `null`, or a project that isn't listed, means "not set here": keep your own value. In a PATCH, `null` clears a value.
+- `role_models`: the first model and effort of a role's list of models. Keys: `money`, `money/review` (the list for
+  reviewing money tickets), `analysis`, `release`, `code`, `text`. Values: `{"model", "effort"}` with `model` one of `fable`,
+  `opus`, `sonnet`, `haiku` and `effort` one of `low`, `medium`, `high`, `xhigh`, `max`; either may be `null` ("Auto": the
+  role's own). A PATCH changes only the roles it names, and each value replaces that role's choice; `null`, or both halves
+  `null`, sets the role back to Auto. The rest of the role's list stays behind the chosen model.
+- `null`, or a project or role that isn't listed, means "not set here": keep your own value. In a PATCH, `null` clears a value.
 
 #### Tags in a ticket title
 
-One ticket can override these with tags in its title, which the program that starts the agents reads (case does not
+One ticket can override these (also `role_models`) with tags in its title, which the program that starts the agents reads (case does not
 matter; the first tag of each kind counts; other `[...]` text is left alone):
 
 - role: `[деньги]`/`[money]`, `[анализ]`/`[analysis]`, `[сборка]`/`[release]`, `[код]`/`[code]`, `[текст]`/`[text]`;
