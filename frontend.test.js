@@ -360,6 +360,30 @@ test('settings list the models of every role with their tags and translated effo
   assert.equal(labelled(sdlg, /^Первая модель/).length, 6)
 })
 
+test('settings show Antigravity: its workers, the end of each list and its agents', async () => {
+  const a = app({ languages: ['ru'] }), sdlg = a.document.querySelector('#settings')
+  const users = [{ name: 'gemini-quant', kind: 'agent' }, { name: 'worker', kind: 'agent' }]
+  a.respond(200, Object.assign(users, { columns: [], projects: [], plan: 'pro', max_workers: null, ag_max_workers: 1, project_roles: {}, updated_at: null }))
+  a.S.tab = 'agents'
+  await a.renderSettings()
+  const text = sdlg.textContent
+  assert.match(text, /Воркеров Antigravity/)
+  assert.match(text, /Деньги \[деньги\]Opus · высокая → Fable · высокая → Opus \(Antigravity\) · высокая/)
+  assert.match(text, /Текст \[текст\]Sonnet · средняя → Haiku · средняя → Opus · низкая → Gemini 4 \(Antigravity\) · средняя → Opus \(Antigravity\) · низкая/)
+  assert.match(text, /Агенты Antigravity/)
+  assert.match(text, /gemini-quant/)
+  assert.doesNotMatch(text, /gemini-coder/) // only agents that exist on this board
+  // Antigravity models are shown, never offered as a first choice: the board accepts only Claude models there.
+  const options = labelled(sdlg, /^Первая модель для роли Код$/)[0].children.map(o => o.value)
+  assert.deepEqual(options, ['', 'fable', 'opus', 'sonnet', 'haiku'])
+  const ag = labelled(sdlg, /^Воркеров Antigravity$/)[0]
+  assert.equal(ag.children.find(o => 'selected' in o).value, '1')
+  a.respond(200, {})
+  await ag.dispatch('change', { target: { value: '0' } })
+  const sent = a.requests.find(([url, o]) => url.endsWith('/agent-settings') && o?.method === 'PATCH')
+  assert.deepEqual(JSON.parse(sent[1].body), { ag_max_workers: 0 })
+})
+
 test('settings show the first model and effort the owner chose, and the list that follows', async () => {
   const a = app({ languages: ['ru'] }), sdlg = a.document.querySelector('#settings')
   a.respond(200, Object.assign([], { columns: [], projects: [], plan: null, max_workers: null, project_roles: {}, updated_at: null,
