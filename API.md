@@ -157,7 +157,7 @@ kb project delete -- --renamed
 ### Agent settings
 
 ```json
-{"plan":"auto","max_workers":3,"project_roles":{"testidea":"money"},"role_models":{"code":{"model":"fable","effort":"high"}},
+{"plan":"auto","max_workers":3,"ag_max_workers":1,"duet_max_tickets":null,"project_roles":{"testidea":"money"},"role_models":{"code":{"model":"fable","effort":"high"}},
  "updated_by":"nikita","updated_at":"2026-12-04T12:00:00.000Z"}
 ```
 

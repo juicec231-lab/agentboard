@@ -382,6 +382,13 @@ test('settings show Antigravity: its workers, the end of each list and its agent
   await ag.dispatch('change', { target: { value: '0' } })
   const sent = a.requests.find(([url, o]) => url.endsWith('/agent-settings') && o?.method === 'PATCH')
   assert.deepEqual(JSON.parse(sent[1].body), { ag_max_workers: 0 })
+  // Names are unique whatever their case, and only agents run as Antigravity: a human gemini-coder is not one.
+  a.respond(200, Object.assign([{ name: 'Gemini-Quant', kind: 'agent' }, { name: 'gemini-coder', kind: 'human' }],
+    { columns: [], projects: [], plan: null, max_workers: null, ag_max_workers: null, project_roles: {}, updated_at: null }))
+  await a.renderSettings()
+  const list = sdlg.textContent.split('Агенты Antigravity')[1].split('Claude Duet')[0]
+  assert.match(list, /Gemini-Quant/)
+  assert.doesNotMatch(list, /gemini-coder/)
 })
 
 test('settings show Claude Duet: its tickets at once, and the duet agent or how to add it', async () => {

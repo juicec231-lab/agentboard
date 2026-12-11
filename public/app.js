@@ -691,7 +691,9 @@ async function renderSettings(keyNotice) {
         }),
         h('p', { class: 'faint' }, tr('agents.tagsHint')),
         h('div', { class: 'section-head' }, tr('agents.agAgents')), h('p', { class: 'faint' }, tr('agents.agAgentsHint')),
-        AG_AGENTS.filter(n => users.some(u => u.name === n)).map(n => row(h('span', { class: 'who' }, avatar(n, 'agent'), n), tr('agent.' + n), null)),
+        // Only agents, and names are unique whatever their case: show the name as stored, describe it by its lower-case key.
+        AG_AGENTS.map(n => users.find(u => u.kind === 'agent' && u.name.toLowerCase() === n)).filter(Boolean)
+          .map(u => row(h('span', { class: 'who' }, avatar(u.name, 'agent'), u.name), tr('agent.' + u.name.toLowerCase()), null)),
         // Claude Duet has no CLI or API: it takes the tickets the dispatcher assigns to the "duet" agent by itself.
         h('div', { class: 'section-head' }, tr('agents.duet')), h('p', { class: 'faint' }, tr('agents.duetHint')),
         row(tr('agents.duetTickets'), tr('agents.duetTicketsHint'), pick(tr('agents.duetTickets'), agents.duet_max_tickets == null ? null : String(agents.duet_max_tickets),
