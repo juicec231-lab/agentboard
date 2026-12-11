@@ -410,6 +410,10 @@ test('settings show Claude Duet: its tickets at once, and the duet agent or how 
   text = sdlg.textContent
   assert.doesNotMatch(text, /Агента duet на доске пока нет/)
   assert.match(text, /duetClaude Duet: сам берёт назначенные на него тикеты/)
+  a.respond(200, settings([{ name: 'Duet', kind: 'agent' }])) // names are unique whatever their case
+  await a.renderSettings()
+  assert.match(sdlg.textContent, /DuetClaude Duet: сам берёт/)
+  assert.doesNotMatch(sdlg.textContent, /Агента duet на доске пока нет/)
 })
 
 test('settings show the first model and effort the owner chose, and the list that follows', async () => {

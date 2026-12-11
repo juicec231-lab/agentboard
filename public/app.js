@@ -696,8 +696,10 @@ async function renderSettings(keyNotice) {
         h('div', { class: 'section-head' }, tr('agents.duet')), h('p', { class: 'faint' }, tr('agents.duetHint')),
         row(tr('agents.duetTickets'), tr('agents.duetTicketsHint'), pick(tr('agents.duetTickets'), agents.duet_max_tickets == null ? null : String(agents.duet_max_tickets),
           [['0', tr('agents.agOff')], ...['1', '2', '3', '4'].map(n => [n, n])], v => save({ duet_max_tickets: v === null ? null : +v }))),
-        users.some(u => u.name === 'duet' && u.kind === 'agent') ? row(h('span', { class: 'who' }, avatar('duet', 'agent'), 'duet'), tr('agent.duet'), null)
-          : h('p', { class: 'faint' }, tr('agents.duetMissing'))),
+        // Names are unique whatever their case, so an agent spelled "Duet" is the one.
+        ((duet = users.find(u => u.kind === 'agent' && u.name.toLowerCase() === 'duet')) => duet
+          ? row(h('span', { class: 'who' }, avatar(duet.name, 'agent'), duet.name), tr('agent.duet'), null)
+          : h('p', { class: 'faint' }, tr('agents.duetMissing')))()),
       agents.updated_at && h('p', { class: 'faint' }, tr('agents.updated', { name: agents.updated_by || tr('someone'), when: when(agents.updated_at) }))]
   } else {
     const agent = S.newKind === 'agent'
