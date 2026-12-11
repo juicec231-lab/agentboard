@@ -67,8 +67,13 @@ if (db.prepare('PRAGMA user_version').get().user_version < 2)
 if (db.prepare('PRAGMA user_version').get().user_version < 3)
   db.exec('BEGIN; ALTER TABLE events ADD COLUMN changes TEXT; PRAGMA user_version=3; COMMIT')
 // v4: Antigravity workers at once, besides max_workers on Claude (null: the dispatcher's own value).
-if (db.prepare('PRAGMA user_version').get().user_version < 4)
-  db.exec('BEGIN; ALTER TABLE agent_settings ADD COLUMN ag_max_workers INTEGER; PRAGMA user_version=4; COMMIT')
+// Checked by column name too so an already-migrated v5 DB or an out-of-order branch migration stays safe.
+{
+  const ver = db.prepare('PRAGMA user_version').get().user_version
+  const hasAg = db.prepare('PRAGMA table_info(agent_settings)').all().some(c => c.name === 'ag_max_workers')
+  if (ver < 4 || !hasAg)
+    db.exec(`BEGIN; ${hasAg ? '' : 'ALTER TABLE agent_settings ADD COLUMN ag_max_workers INTEGER; '}PRAGMA user_version=${Math.max(4, ver)}; COMMIT`)
+}
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status } }
 const need = (ok, status, msg) => { if (!ok) throw new HttpError(status, msg) }

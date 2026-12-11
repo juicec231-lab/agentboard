@@ -157,7 +157,7 @@ kb project delete -- --renamed
 ### Agent settings
 
 ```json
-{"plan":"auto","max_workers":3,"project_roles":{"testidea":"money"},"role_models":{"code":{"model":"fable","effort":"high"}},
+{"plan":"auto","max_workers":3,"ag_max_workers":1,"project_roles":{"testidea":"money"},"role_models":{"code":{"model":"fable","effort":"high"}},
  "updated_by":"nikita","updated_at":"2026-12-04T12:00:00.000Z"}
 ```
 
@@ -165,8 +165,8 @@ The board only stores these. The program that starts the agents reads them on ea
 
 - `plan`: `auto`, `max` or `pro`. `max_workers`: 1 to 4 (Claude workers at once).
 - `ag_max_workers`: 0 to 4, Antigravity workers at once, besides the Claude ones. Antigravity has its own limits: it takes a
-  ticket when Claude is busy or at a limit (money tickets only on Opus), and it runs the board agents `gemini-*` under their own
-  names. 0 switches it off.
+  ticket when Claude is busy or at a limit (money tickets only on Opus), and it runs the board agents `gemini` and `gemini-*` under
+  their own names. 0 switches it off so unavailable access never holds up the board.
 - `project_roles`: project name → `money`, `analysis`, `release`, `code` or `text`. A PATCH changes only the projects it names. The role follows a renamed project and goes away with a deleted one, so agents get **403** when they rename or delete a project that has a role.
 - `role_models`: the first model and effort of a role's list of models. Keys: `money`, `money/review` (the list for
   reviewing money tickets), `analysis`, `release`, `code`, `text`. Values: `{"model", "effort"}` with `model` one of `fable`,

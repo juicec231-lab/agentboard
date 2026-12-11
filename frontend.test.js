@@ -360,28 +360,49 @@ test('settings list the models of every role with their tags and translated effo
   assert.equal(labelled(sdlg, /^Первая модель/).length, 6)
 })
 
-test('settings show Antigravity: its workers, the end of each list and its agents', async () => {
+test('settings show Antigravity and Gemini API fallbacks, worker slots and gemini agents', async () => {
   const a = app({ languages: ['ru'] }), sdlg = a.document.querySelector('#settings')
-  const users = [{ name: 'gemini-quant', kind: 'agent' }, { name: 'worker', kind: 'agent' }]
-  a.respond(200, Object.assign(users, { columns: [], projects: [], plan: 'pro', max_workers: null, ag_max_workers: 1, project_roles: {}, updated_at: null }))
+  const settings = (users, ag_max_workers = 1) => Object.assign(users, { columns: [], projects: [], plan: 'pro', max_workers: null, ag_max_workers, project_roles: {}, updated_at: null })
+  a.respond(200, settings([{ name: 'gemini', kind: 'agent' }, { name: 'gemini-quant', kind: 'agent' }, { name: 'worker', kind: 'agent' }]))
   a.S.tab = 'agents'
   await a.renderSettings()
-  const text = sdlg.textContent
+  let text = sdlg.textContent
   assert.match(text, /Воркеров Antigravity/)
   assert.match(text, /Деньги \[деньги\]Opus · высокая → Fable · высокая → Opus \(Antigravity\) · высокая/)
-  assert.match(text, /Текст \[текст\]Sonnet · средняя → Haiku · средняя → Opus · низкая → Gemini 4 \(Antigravity\) · средняя → Opus \(Antigravity\) · низкая/)
+  // textContent has no line breaks: take each role's list alone, up to its model picker ("Авто").
+  const chainOf = head => text.split(head)[1].split('Авто')[0]
+  for (const head of ['Деньги [деньги]', 'Деньги: проверка [деньги]']) assert.doesNotMatch(chainOf(head), /Gemini/) // money never falls back to Gemini models
+  assert.doesNotMatch(chainOf('Сборка [сборка]'), /Gemini/) // release never uses Gemini
+  assert.match(chainOf('Анализ [анализ]'), /→ Gemini 4 \(Gemini API\) · высокая$/)
+  assert.match(text, /Код \[код\]Opus · средняя → Sonnet · высокая → Fable · средняя → Haiku · высокая → Opus \(Antigravity\) · средняя → Gemini 4 \(Antigravity\) · высокая → Gemini 4 \(Gemini API\) · высокая/)
+  assert.match(text, /Текст \[текст\]Sonnet · средняя → Haiku · средняя → Opus · низкая → Gemini 4 \(Antigravity\) · средняя → Opus \(Antigravity\) · низкая → Gemini 4 \(Gemini API\) · средняя/)
   assert.match(text, /Агенты Antigravity/)
-  assert.match(text, /gemini-quant/)
-  assert.doesNotMatch(text, /gemini-coder/) // only agents that exist on this board
-  // Antigravity models are shown, never offered as a first choice: the board accepts only Claude models there.
+  assert.match(text, /geminiОбщий агент Gemini/)
+  assert.match(text, /gemini-quantТорговые алгоритмы/)
+  assert.doesNotMatch(text, /Агентов gemini-\* на доске пока нет/)
+  assert.doesNotMatch(text.split('Агенты Antigravity')[1], /gemini-coderКод|worker/) // only gemini/gemini-* agents that exist on this board
+  // Antigravity and Gemini API models are shown, never offered as a first choice: the board accepts only Claude models there.
   const options = labelled(sdlg, /^Первая модель для роли Код$/)[0].children.map(o => o.value)
   assert.deepEqual(options, ['', 'fable', 'opus', 'sonnet', 'haiku'])
   const ag = labelled(sdlg, /^Воркеров Antigravity$/)[0]
+  assert.deepEqual(ag.children.map(o => o.value), ['', '0', '1', '2', '3', '4'])
   assert.equal(ag.children.find(o => 'selected' in o).value, '1')
   a.respond(200, {})
   await ag.dispatch('change', { target: { value: '0' } })
-  const sent = a.requests.find(([url, o]) => url.endsWith('/agent-settings') && o?.method === 'PATCH')
-  assert.deepEqual(JSON.parse(sent[1].body), { ag_max_workers: 0 })
+  a.respond(200, {})
+  await ag.dispatch('change', { target: { value: '' } })
+  const sent = a.requests.filter(([url, o]) => url.endsWith('/agent-settings') && o?.method === 'PATCH').map(([, o]) => JSON.parse(o.body))
+  assert.deepEqual(sent, [{ ag_max_workers: 0 }, { ag_max_workers: null }])
+  // Names are unique whatever their case, and only agents run on Antigravity: a human gemini-coder is not one.
+  a.respond(200, settings([{ name: 'Gemini-Quant', kind: 'agent' }, { name: 'gemini-coder', kind: 'human' }], null))
+  await a.renderSettings()
+  text = sdlg.textContent.split('Агенты Antigravity')[1]
+  assert.match(text, /Gemini-QuantТорговые алгоритмы/)
+  assert.doesNotMatch(text, /gemini-coderКод/)
+  // When no gemini/gemini-* agent exists yet, tell the owner where to create them instead of leaving an empty section.
+  a.respond(200, settings([{ name: 'gemini-coder', kind: 'human' }, { name: 'worker', kind: 'agent' }], null))
+  await a.renderSettings()
+  assert.match(sdlg.textContent, /Агентов gemini-\* на доске пока нет/)
 })
 
 test('settings show the first model and effort the owner chose, and the list that follows', async () => {

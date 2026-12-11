@@ -41,6 +41,8 @@ test('every key the frontend uses exists, and every key is used', () => {
   // Keys built at runtime: 'live.' + state, 'field.' + name, 'role.' + role, 'effort.' + effort, 'agent.' + name.
   const dynamic = [...new Set([...app.matchAll(/\btr\('([a-z]+\.)' \+/g), ...app.matchAll(/const key = '([a-z]+\.)' \+/g)].map(m => m[1]))]
   assert.deepEqual(dynamic.sort(), ['agent.', 'effort.', 'field.', 'live.', 'role.'])
+  const agAgents = JSON.parse(/const AG_AGENTS = (\[[^\]]+\])/.exec(app)[1].replaceAll("'", '"'))
+  for (const name of agAgents) assert.ok(Object.hasOwn(STRINGS.en, 'agent.' + name), 'missing description for ' + name)
   // i18n.js itself looks up the default column names by slug and the server error messages through its ERRORS table.
   for (const slug of COLUMNS) used.add('col.' + slug)
   for (const [, key] of ERRORS) { assert.ok(Object.hasOwn(STRINGS.en, key), 'unknown key ' + key); used.add(key) }

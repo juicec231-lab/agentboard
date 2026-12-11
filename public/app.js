@@ -431,19 +431,19 @@ function withTag(title, kind, key) {
 }
 // What each role runs on with the Max plan, first choice first (roles.ROLES). On Pro Fable moves to the end of the Claude part.
 // Keys are those of role_models in the agent settings (roles.SETTING_KEYS): "money/review" is the list for reviews.
-// The ag- entries at the end run on Antigravity (Google subscription, its own limits) when Claude is busy or at a limit.
+// The ag- and gapi- entries at the end run on Antigravity and the Gemini API (each with its own limits) when Claude is busy or at a limit.
 const ROLE_MODELS = {
   money: [['opus', 'high'], ['fable', 'high'], ['ag-opus', 'high']], 'money/review': [['fable', 'high'], ['opus', 'xhigh'], ['ag-opus', 'high']],
-  analysis: [['fable', 'high'], ['opus', 'high'], ['sonnet', 'high'], ['ag-opus', 'high'], ['ag-gemini', 'high']],
+  analysis: [['fable', 'high'], ['opus', 'high'], ['sonnet', 'high'], ['ag-opus', 'high'], ['ag-gemini', 'high'], ['gapi-gemini', 'high']],
   release: [['opus', 'high'], ['fable', 'medium'], ['sonnet', 'high'], ['ag-opus', 'high']],
-  code: [['opus', 'medium'], ['sonnet', 'high'], ['fable', 'medium'], ['haiku', 'high'], ['ag-opus', 'medium'], ['ag-gemini', 'high']],
-  text: [['sonnet', 'medium'], ['haiku', 'medium'], ['opus', 'low'], ['ag-gemini', 'medium'], ['ag-opus', 'low']],
+  code: [['opus', 'medium'], ['sonnet', 'high'], ['fable', 'medium'], ['haiku', 'high'], ['ag-opus', 'medium'], ['ag-gemini', 'high'], ['gapi-gemini', 'high']],
+  text: [['sonnet', 'medium'], ['haiku', 'medium'], ['opus', 'low'], ['ag-gemini', 'medium'], ['ag-opus', 'low'], ['gapi-gemini', 'medium']],
 }
-// Only Claude models can be chosen in Settings and in tickets; the Antigravity ones are shown in the lists.
+// Only Claude models can be chosen in Settings and in tickets; the Antigravity and Gemini API ones are shown in the lists.
 const MODEL_NAMES = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }
-const CHAIN_NAMES = { ...MODEL_NAMES, 'ag-opus': 'Opus (Antigravity)', 'ag-gemini': 'Gemini 4 (Antigravity)' }
-// Board agents that always run on Antigravity under their own name (roles.AGENTS); "gemini" alone is routed by the title.
-const AG_AGENTS = ['gemini-analyst', 'gemini-architect', 'gemini-coder', 'gemini-designer', 'gemini-quant', 'gemini-reverser',
+const CHAIN_NAMES = { ...MODEL_NAMES, 'ag-opus': 'Opus (Antigravity)', 'ag-gemini': 'Gemini 4 (Antigravity)', 'gapi-gemini': 'Gemini 4 (Gemini API)' }
+// Board agents that run on Antigravity under their own name (roles.agent_for / roles.AGENTS); "gemini" routes by the title.
+const AG_AGENTS = ['gemini', 'gemini-analyst', 'gemini-architect', 'gemini-coder', 'gemini-designer', 'gemini-quant', 'gemini-reverser',
   'gemini-reviewer', 'gemini-scout', 'gemini-writer']
 // A role's list with the first model and effort chosen in Settings (roles.put_first): the model goes first, with the chosen
 // effort, else the list's effort for it, else that of the list's first; without a model only the first effort changes.
@@ -685,13 +685,16 @@ async function renderSettings(keyNotice) {
           const choose = (label, value, list, part) => (picks[part] = h('select', { 'aria-label': label, value: value ?? '', onchange: both },
             options([['', tr('agents.auto')], ...list], value ?? '')))
           return row(h('span', {}, name, ' ', h('span', { class: 'faint' }, `[${AGENT_TAGS.role[role][0]}]`)),
-            h('span', { class: 'chain' }, firstChoice(chain, model, effort).map(([m, e]) => `${CHAIN_NAMES[m]} · ${tr('effort.' + (m.startsWith('ag-') && !['low', 'medium'].includes(e) ? 'high' : e))}`).join(' → ')),
+            h('span', { class: 'chain' }, firstChoice(chain, model, effort).map(([m, e]) => `${CHAIN_NAMES[m]} · ${tr('effort.' + e)}`).join(' → ')),
             h('div', { class: 'picks' }, choose(tr('agents.modelOf', { name }), model, Object.entries(MODEL_NAMES), 'model'),
               choose(tr('agents.effortOf', { name }), effort, EFFORTS.map(k => [k, tr('effort.' + k)]), 'effort')))
         }),
         h('p', { class: 'faint' }, tr('agents.tagsHint')),
         h('div', { class: 'section-head' }, tr('agents.agAgents')), h('p', { class: 'faint' }, tr('agents.agAgentsHint')),
-        AG_AGENTS.filter(n => users.some(u => u.name === n)).map(n => row(h('span', { class: 'who' }, avatar(n, 'agent'), n), tr('agent.' + n), null))),
+        // Only agents, and names are unique whatever their case: show the name as stored, describe it by its lower-case key.
+        ((agList = AG_AGENTS.map(n => users.find(u => u.kind === 'agent' && u.name.toLowerCase() === n)).filter(Boolean)) => agList.length
+          ? agList.map(u => row(h('span', { class: 'who' }, avatar(u.name, 'agent'), u.name), tr('agent.' + u.name.toLowerCase()), null))
+          : h('p', { class: 'faint' }, tr('agents.agAgentsMissing')))()),
       agents.updated_at && h('p', { class: 'faint' }, tr('agents.updated', { name: agents.updated_by || tr('someone'), when: when(agents.updated_at) }))]
   } else {
     const agent = S.newKind === 'agent'
