@@ -388,6 +388,7 @@ test('settings show Antigravity: its workers, the end of each list and its agent
   await a.renderSettings()
   const list = sdlg.textContent.split('Агенты Antigravity')[1].split('Claude Duet')[0]
   assert.match(list, /Gemini-Quant/)
+  assert.match(list, /Торговые алгоритмы/) // described by its lower-case key
   assert.doesNotMatch(list, /gemini-coder/)
 })
 
