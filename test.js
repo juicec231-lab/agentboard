@@ -335,7 +335,7 @@ test('history keeps who changed what, with old and new values', async () => {
 
 test('agent settings: humans write, agents read', async () => {
   const p = '/api/agent-settings', get = async () => (await req('GET', p, { auth: key })).data
-  const empty = { plan: null, max_workers: null, ag_max_workers: null, project_roles: {}, role_models: {}, updated_by: null, updated_at: null }
+  const empty = { plan: null, max_workers: null, ag_max_workers: null, duet_max_tickets: null, project_roles: {}, role_models: {}, updated_by: null, updated_at: null }
   assert.deepEqual(await get(), empty)
   assert.equal((await req('GET', p)).status, 401)
   assert.equal((await req('PATCH', p, { body: { plan: 'max' } })).status, 401)
@@ -350,6 +350,8 @@ test('agent settings: humans write, agents read', async () => {
   const saved = await get()
   for (const [body, status] of [[{ plan: 'free' }, 400], [{ plan: '' }, 400], [{ max_workers: 0 }, 400], [{ max_workers: 5 }, 400], [{ max_workers: '2' }, 400], [{ max_workers: 1.5 }, 400],
     [{ ag_max_workers: -1 }, 400], [{ ag_max_workers: 5 }, 400], [{ ag_max_workers: '1' }, 400], [{ ag_max_workers: true }, 400],
+    [{ duet_max_tickets: -1 }, 400], [{ duet_max_tickets: 5 }, 400], [{ duet_max_tickets: '1' }, 400], [{ duet_max_tickets: 1.5 }, 400], [{ duet_max_tickets: false }, 400],
+    [{ duet_max_tickets: 2, max_workers: 9 }, 400],
     [{ project_roles: [] }, 400], [{ project_roles: null }, 400], [{ project_roles: { Roles: 'boss' } }, 400], [{ plan: 'max', project_roles: { ghost: 'code' } }, 404], [{ plna: 'max' }, 400]]) {
     assert.equal((await patch(body)).status, status, JSON.stringify(body))
     assert.deepEqual(await get(), saved) // a refused write changes nothing
@@ -360,6 +362,12 @@ test('agent settings: humans write, agents read', async () => {
   assert.deepEqual([r.status, r.data.ag_max_workers, r.data.max_workers, r.data.plan], [200, 0, 2, 'pro'])
   assert.equal((await patch({ ag_max_workers: 2 })).data.ag_max_workers, 2)
   assert.equal((await patch({ ag_max_workers: null })).data.ag_max_workers, null)
+  // Duet's tickets: 0 switches it off, the limit is 4, a PATCH of it alone leaves the rest as it was.
+  r = await patch({ duet_max_tickets: 0 })
+  assert.deepEqual([r.status, r.data.duet_max_tickets, r.data.max_workers, r.data.plan, r.data.ag_max_workers], [200, 0, 2, 'pro', null])
+  assert.equal((await patch({ duet_max_tickets: 4 })).data.duet_max_tickets, 4)
+  assert.equal((await patch({ ag_max_workers: 1 })).data.duet_max_tickets, 4) // another setting does not reset it
+  assert.equal((await patch({ ag_max_workers: null, duet_max_tickets: null })).data.duet_max_tickets, null)
   assert.equal((await patch({ max_workers: null, project_roles: { Validation: null } })).status, 200)
   assert.deepEqual(await patch({}).then(x => x.data), await get()) // an empty PATCH does not claim a change
   // Nor can an agent get around "humans only" by renaming or deleting the project; its other fields stay open.
@@ -420,8 +428,8 @@ test('migration: an existing board keeps every ticket\'s project and gets Extern
     }
     const after = new DatabaseSync(path.join(old, 'board.db'))
     assert.deepEqual(after.prepare('SELECT ticket_id, project_id, pos FROM ticket_projects').all().map(r => ({ ...r })), [{ ticket_id: 5, project_id: 1, pos: 0 }])
-    assert.equal(after.prepare('PRAGMA user_version').get().user_version, 4)
-    assert.ok(after.prepare('PRAGMA table_info(agent_settings)').all().some(c => c.name === 'ag_max_workers'))
+    assert.equal(after.prepare('PRAGMA user_version').get().user_version, 5)
+    assert.ok(['ag_max_workers', 'duet_max_tickets'].every(n => after.prepare('PRAGMA table_info(agent_settings)').all().some(c => c.name === n)))
     assert.deepEqual({ ...after.prepare('SELECT body, changes FROM events').get() }, { body: 'project', changes: null }) // old history stays as it was
     assert.deepEqual(after.prepare('SELECT slug FROM columns ORDER BY position').all().map(r => r.slug), ['to-do', 'in-review', 'external-block', 'done'])
     after.close()

@@ -384,6 +384,34 @@ test('settings show Antigravity: its workers, the end of each list and its agent
   assert.deepEqual(JSON.parse(sent[1].body), { ag_max_workers: 0 })
 })
 
+test('settings show Claude Duet: its tickets at once, and the duet agent or how to add it', async () => {
+  const a = app({ languages: ['ru'] }), sdlg = a.document.querySelector('#settings')
+  const settings = users => Object.assign(users, { columns: [], projects: [], plan: null, max_workers: null, ag_max_workers: null, duet_max_tickets: 2, project_roles: {}, updated_at: null })
+  a.respond(200, settings([{ name: 'worker', kind: 'agent' }]))
+  a.S.tab = 'agents'
+  await a.renderSettings()
+  let text = sdlg.textContent
+  assert.match(text, /Claude Duet/)
+  assert.match(text, /Тикетов Duet одновременно/)
+  assert.match(text, /Агента duet на доске пока нет/)
+  const pick = labelled(sdlg, /^Тикетов Duet одновременно$/)[0]
+  assert.equal(pick.children.find(o => 'selected' in o).value, '2')
+  assert.deepEqual(pick.children.map(o => o.value), ['', '0', '1', '2', '3', '4'])
+  a.respond(200, {})
+  await pick.dispatch('change', { target: { value: '0' } })
+  const sent = a.requests.filter(([url, o]) => url.endsWith('/agent-settings') && o?.method === 'PATCH').map(([, o]) => JSON.parse(o.body))
+  assert.deepEqual(sent, [{ duet_max_tickets: 0 }])
+  // A human named duet is not the agent: only an agent called duet is shown as Duet.
+  a.respond(200, settings([{ name: 'duet', kind: 'human' }]))
+  await a.renderSettings()
+  assert.match(sdlg.textContent, /Агента duet на доске пока нет/)
+  a.respond(200, settings([{ name: 'duet', kind: 'agent' }]))
+  await a.renderSettings()
+  text = sdlg.textContent
+  assert.doesNotMatch(text, /Агента duet на доске пока нет/)
+  assert.match(text, /duetClaude Duet: сам берёт назначенные на него тикеты/)
+})
+
 test('settings show the first model and effort the owner chose, and the list that follows', async () => {
   const a = app({ languages: ['ru'] }), sdlg = a.document.querySelector('#settings')
   a.respond(200, Object.assign([], { columns: [], projects: [], plan: null, max_workers: null, project_roles: {}, updated_at: null,

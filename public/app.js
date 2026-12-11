@@ -691,7 +691,13 @@ async function renderSettings(keyNotice) {
         }),
         h('p', { class: 'faint' }, tr('agents.tagsHint')),
         h('div', { class: 'section-head' }, tr('agents.agAgents')), h('p', { class: 'faint' }, tr('agents.agAgentsHint')),
-        AG_AGENTS.filter(n => users.some(u => u.name === n)).map(n => row(h('span', { class: 'who' }, avatar(n, 'agent'), n), tr('agent.' + n), null))),
+        AG_AGENTS.filter(n => users.some(u => u.name === n)).map(n => row(h('span', { class: 'who' }, avatar(n, 'agent'), n), tr('agent.' + n), null)),
+        // Claude Duet has no CLI or API: it takes the tickets the dispatcher assigns to the "duet" agent by itself.
+        h('div', { class: 'section-head' }, tr('agents.duet')), h('p', { class: 'faint' }, tr('agents.duetHint')),
+        row(tr('agents.duetTickets'), tr('agents.duetTicketsHint'), pick(tr('agents.duetTickets'), agents.duet_max_tickets == null ? null : String(agents.duet_max_tickets),
+          [['0', tr('agents.agOff')], ...['1', '2', '3', '4'].map(n => [n, n])], v => save({ duet_max_tickets: v === null ? null : +v }))),
+        users.some(u => u.name === 'duet' && u.kind === 'agent') ? row(h('span', { class: 'who' }, avatar('duet', 'agent'), 'duet'), tr('agent.duet'), null)
+          : h('p', { class: 'faint' }, tr('agents.duetMissing'))),
       agents.updated_at && h('p', { class: 'faint' }, tr('agents.updated', { name: agents.updated_by || tr('someone'), when: when(agents.updated_at) }))]
   } else {
     const agent = S.newKind === 'agent'
