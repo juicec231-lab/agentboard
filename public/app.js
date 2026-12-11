@@ -429,14 +429,22 @@ function withTag(title, kind, key) {
   if (titleTag(next, kind) !== key || meaningful(next, kind) !== meaningful(title, kind)) throw new Error(tr('ticket.tagByHand'))
   return next
 }
-// What each role runs on with the Max plan, first choice first (roles.ROLES). On Pro Fable moves to the end of each list.
+// What each role runs on with the Max plan, first choice first (roles.ROLES). On Pro Fable moves to the end of the Claude part.
 // Keys are those of role_models in the agent settings (roles.SETTING_KEYS): "money/review" is the list for reviews.
+// The ag- entries at the end run on Antigravity (Google subscription, its own limits) when Claude is busy or at a limit.
 const ROLE_MODELS = {
-  money: [['opus', 'high'], ['fable', 'high']], 'money/review': [['fable', 'high'], ['opus', 'xhigh']],
-  analysis: [['fable', 'high'], ['opus', 'high'], ['sonnet', 'high']], release: [['opus', 'high'], ['fable', 'medium'], ['sonnet', 'high']],
-  code: [['opus', 'medium'], ['sonnet', 'high'], ['fable', 'medium'], ['haiku', 'high']], text: [['sonnet', 'medium'], ['haiku', 'medium'], ['opus', 'low']],
+  money: [['opus', 'high'], ['fable', 'high'], ['ag-opus', 'high']], 'money/review': [['fable', 'high'], ['opus', 'xhigh'], ['ag-opus', 'high']],
+  analysis: [['fable', 'high'], ['opus', 'high'], ['sonnet', 'high'], ['ag-opus', 'high'], ['ag-gemini', 'high']],
+  release: [['opus', 'high'], ['fable', 'medium'], ['sonnet', 'high'], ['ag-opus', 'high']],
+  code: [['opus', 'medium'], ['sonnet', 'high'], ['fable', 'medium'], ['haiku', 'high'], ['ag-opus', 'medium'], ['ag-gemini', 'high']],
+  text: [['sonnet', 'medium'], ['haiku', 'medium'], ['opus', 'low'], ['ag-gemini', 'medium'], ['ag-opus', 'low']],
 }
+// Only Claude models can be chosen in Settings and in tickets; the Antigravity ones are shown in the lists.
 const MODEL_NAMES = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }
+const CHAIN_NAMES = { ...MODEL_NAMES, 'ag-opus': 'Opus (Antigravity)', 'ag-gemini': 'Gemini 4 (Antigravity)' }
+// Board agents that always run on Antigravity under their own name (roles.AGENTS); "gemini" alone is routed by the title.
+const AG_AGENTS = ['gemini-analyst', 'gemini-architect', 'gemini-coder', 'gemini-designer', 'gemini-quant', 'gemini-reverser',
+  'gemini-reviewer', 'gemini-scout', 'gemini-writer']
 // A role's list with the first model and effort chosen in Settings (roles.put_first): the model goes first, with the chosen
 // effort, else the list's effort for it, else that of the list's first; without a model only the first effort changes.
 function firstChoice(chain, model, effort) {
@@ -664,6 +672,8 @@ async function renderSettings(keyNotice) {
     body = [h('div', { class: 'list agents' },
         row(tr('agents.plan'), tr('agents.planHint'), pick(tr('agents.plan'), agents.plan, [['auto', tr('agents.planAuto')], ['max', 'Max'], ['pro', 'Pro']], v => save({ plan: v }))),
         row(tr('agents.workers'), tr('agents.workersHint'), pick(tr('agents.workers'), agents.max_workers && String(agents.max_workers), ['1', '2', '3', '4'].map(n => [n, n]), v => save({ max_workers: v && +v }))),
+        row(tr('agents.agWorkers'), tr('agents.agWorkersHint'), pick(tr('agents.agWorkers'), agents.ag_max_workers == null ? null : String(agents.ag_max_workers),
+          [['0', tr('agents.agOff')], ...['1', '2', '3', '4'].map(n => [n, n])], v => save({ ag_max_workers: v === null ? null : +v }))),
         h('div', { class: 'section-head' }, tr('agents.roles')), h('p', { class: 'faint' }, tr('agents.rolesHint')),
         board.projects.map(p => row(flair(p.name) ?? p.name, null, pick(tr('agents.roleOf', { name: p.name }), agents.project_roles[p.name], roles, v => save({ project_roles: { [p.name]: v } })))),
         h('div', { class: 'section-head' }, tr('agents.models')), h('p', { class: 'faint' }, tr('agents.modelsHint')),
@@ -675,11 +685,23 @@ async function renderSettings(keyNotice) {
           const choose = (label, value, list, part) => (picks[part] = h('select', { 'aria-label': label, value: value ?? '', onchange: both },
             options([['', tr('agents.auto')], ...list], value ?? '')))
           return row(h('span', {}, name, ' ', h('span', { class: 'faint' }, `[${AGENT_TAGS.role[role][0]}]`)),
-            h('span', { class: 'chain' }, firstChoice(chain, model, effort).map(([m, e]) => `${MODEL_NAMES[m]} · ${tr('effort.' + e)}`).join(' → ')),
+            h('span', { class: 'chain' }, firstChoice(chain, model, effort).map(([m, e]) => `${CHAIN_NAMES[m]} · ${tr('effort.' + (m.startsWith('ag-') && !['low', 'medium'].includes(e) ? 'high' : e))}`).join(' → ')),
             h('div', { class: 'picks' }, choose(tr('agents.modelOf', { name }), model, Object.entries(MODEL_NAMES), 'model'),
               choose(tr('agents.effortOf', { name }), effort, EFFORTS.map(k => [k, tr('effort.' + k)]), 'effort')))
         }),
-        h('p', { class: 'faint' }, tr('agents.tagsHint'))),
+        h('p', { class: 'faint' }, tr('agents.tagsHint')),
+        h('div', { class: 'section-head' }, tr('agents.agAgents')), h('p', { class: 'faint' }, tr('agents.agAgentsHint')),
+        // Only agents, and names are unique whatever their case: show the name as stored, describe it by its lower-case key.
+        AG_AGENTS.map(n => users.find(u => u.kind === 'agent' && u.name.toLowerCase() === n)).filter(Boolean)
+          .map(u => row(h('span', { class: 'who' }, avatar(u.name, 'agent'), u.name), tr('agent.' + u.name.toLowerCase()), null)),
+        // Claude Duet has no CLI or API: it takes the tickets the dispatcher assigns to the "duet" agent by itself.
+        h('div', { class: 'section-head' }, tr('agents.duet')), h('p', { class: 'faint' }, tr('agents.duetHint')),
+        row(tr('agents.duetTickets'), tr('agents.duetTicketsHint'), pick(tr('agents.duetTickets'), agents.duet_max_tickets == null ? null : String(agents.duet_max_tickets),
+          [['0', tr('agents.agOff')], ...['1', '2', '3', '4'].map(n => [n, n])], v => save({ duet_max_tickets: v === null ? null : +v }))),
+        // Names are unique whatever their case, so an agent spelled "Duet" is the one.
+        ((duet = users.find(u => u.kind === 'agent' && u.name.toLowerCase() === 'duet')) => duet
+          ? row(h('span', { class: 'who' }, avatar(duet.name, 'agent'), duet.name), tr('agent.duet'), null)
+          : h('p', { class: 'faint' }, tr('agents.duetMissing')))()),
       agents.updated_at && h('p', { class: 'faint' }, tr('agents.updated', { name: agents.updated_by || tr('someone'), when: when(agents.updated_at) }))]
   } else {
     const agent = S.newKind === 'agent'

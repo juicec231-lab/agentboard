@@ -360,6 +360,70 @@ test('settings list the models of every role with their tags and translated effo
   assert.equal(labelled(sdlg, /^Первая модель/).length, 6)
 })
 
+test('settings show Antigravity: its workers, the end of each list and its agents', async () => {
+  const a = app({ languages: ['ru'] }), sdlg = a.document.querySelector('#settings')
+  const users = [{ name: 'gemini-quant', kind: 'agent' }, { name: 'worker', kind: 'agent' }]
+  a.respond(200, Object.assign(users, { columns: [], projects: [], plan: 'pro', max_workers: null, ag_max_workers: 1, project_roles: {}, updated_at: null }))
+  a.S.tab = 'agents'
+  await a.renderSettings()
+  const text = sdlg.textContent
+  assert.match(text, /Воркеров Antigravity/)
+  assert.match(text, /Деньги \[деньги\]Opus · высокая → Fable · высокая → Opus \(Antigravity\) · высокая/)
+  assert.match(text, /Текст \[текст\]Sonnet · средняя → Haiku · средняя → Opus · низкая → Gemini 4 \(Antigravity\) · средняя → Opus \(Antigravity\) · низкая/)
+  assert.match(text, /Агенты Antigravity/)
+  assert.match(text, /gemini-quant/)
+  assert.doesNotMatch(text, /gemini-coder/) // only agents that exist on this board
+  // Antigravity models are shown, never offered as a first choice: the board accepts only Claude models there.
+  const options = labelled(sdlg, /^Первая модель для роли Код$/)[0].children.map(o => o.value)
+  assert.deepEqual(options, ['', 'fable', 'opus', 'sonnet', 'haiku'])
+  const ag = labelled(sdlg, /^Воркеров Antigravity$/)[0]
+  assert.equal(ag.children.find(o => 'selected' in o).value, '1')
+  a.respond(200, {})
+  await ag.dispatch('change', { target: { value: '0' } })
+  const sent = a.requests.find(([url, o]) => url.endsWith('/agent-settings') && o?.method === 'PATCH')
+  assert.deepEqual(JSON.parse(sent[1].body), { ag_max_workers: 0 })
+  // Names are unique whatever their case, and only agents run as Antigravity: a human gemini-coder is not one.
+  a.respond(200, Object.assign([{ name: 'Gemini-Quant', kind: 'agent' }, { name: 'gemini-coder', kind: 'human' }],
+    { columns: [], projects: [], plan: null, max_workers: null, ag_max_workers: null, project_roles: {}, updated_at: null }))
+  await a.renderSettings()
+  const list = sdlg.textContent.split('Агенты Antigravity')[1].split('Claude Duet')[0]
+  assert.match(list, /Gemini-Quant/)
+  assert.match(list, /Торговые алгоритмы/) // described by its lower-case key
+  assert.doesNotMatch(list, /gemini-coder/)
+})
+
+test('settings show Claude Duet: its tickets at once, and the duet agent or how to add it', async () => {
+  const a = app({ languages: ['ru'] }), sdlg = a.document.querySelector('#settings')
+  const settings = users => Object.assign(users, { columns: [], projects: [], plan: null, max_workers: null, ag_max_workers: null, duet_max_tickets: 2, project_roles: {}, updated_at: null })
+  a.respond(200, settings([{ name: 'worker', kind: 'agent' }]))
+  a.S.tab = 'agents'
+  await a.renderSettings()
+  let text = sdlg.textContent
+  assert.match(text, /Claude Duet/)
+  assert.match(text, /Тикетов Duet одновременно/)
+  assert.match(text, /Агента duet на доске пока нет/)
+  const pick = labelled(sdlg, /^Тикетов Duet одновременно$/)[0]
+  assert.equal(pick.children.find(o => 'selected' in o).value, '2')
+  assert.deepEqual(pick.children.map(o => o.value), ['', '0', '1', '2', '3', '4'])
+  a.respond(200, {})
+  await pick.dispatch('change', { target: { value: '0' } })
+  const sent = a.requests.filter(([url, o]) => url.endsWith('/agent-settings') && o?.method === 'PATCH').map(([, o]) => JSON.parse(o.body))
+  assert.deepEqual(sent, [{ duet_max_tickets: 0 }])
+  // A human named duet is not the agent: only an agent called duet is shown as Duet.
+  a.respond(200, settings([{ name: 'duet', kind: 'human' }]))
+  await a.renderSettings()
+  assert.match(sdlg.textContent, /Агента duet на доске пока нет/)
+  a.respond(200, settings([{ name: 'duet', kind: 'agent' }]))
+  await a.renderSettings()
+  text = sdlg.textContent
+  assert.doesNotMatch(text, /Агента duet на доске пока нет/)
+  assert.match(text, /duetClaude Duet: сам берёт назначенные на него тикеты/)
+  a.respond(200, settings([{ name: 'Duet', kind: 'agent' }])) // names are unique whatever their case
+  await a.renderSettings()
+  assert.match(sdlg.textContent, /DuetClaude Duet: сам берёт/)
+  assert.doesNotMatch(sdlg.textContent, /Агента duet на доске пока нет/)
+})
+
 test('settings show the first model and effort the owner chose, and the list that follows', async () => {
   const a = app({ languages: ['ru'] }), sdlg = a.document.querySelector('#settings')
   a.respond(200, Object.assign([], { columns: [], projects: [], plan: null, max_workers: null, project_roles: {}, updated_at: null,

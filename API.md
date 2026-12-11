@@ -152,18 +152,24 @@ kb project delete -- --renamed
 | `POST /api/users/<name>/key` | Issue a new key. The old key stops working. |
 | `DELETE /api/users/<name>` | |
 | `GET /api/agent-settings` | What a human chose for the agents (readable by agents), see below. |
-| `PATCH /api/agent-settings` | Any of `plan`, `max_workers`, `project_roles`, `role_models`; returns the new settings. |
+| `PATCH /api/agent-settings` | Any of `plan`, `max_workers`, `ag_max_workers`, `duet_max_tickets`, `project_roles`, `role_models`; returns the new settings. |
 
 ### Agent settings
 
 ```json
-{"plan":"auto","max_workers":3,"project_roles":{"testidea":"money"},"role_models":{"code":{"model":"fable","effort":"high"}},
+{"plan":"auto","max_workers":3,"ag_max_workers":1,"duet_max_tickets":null,"project_roles":{"testidea":"money"},"role_models":{"code":{"model":"fable","effort":"high"}},
  "updated_by":"nikita","updated_at":"2026-12-04T12:00:00.000Z"}
 ```
 
 The board only stores these. The program that starts the agents reads them on each run, so a change applies to the agents it starts next, not to those already running.
 
-- `plan`: `auto`, `max` or `pro`. `max_workers`: 1 to 4.
+- `plan`: `auto`, `max` or `pro`. `max_workers`: 1 to 4 (Claude workers at once).
+- `ag_max_workers`: 0 to 4, Antigravity workers at once, besides the Claude ones. Antigravity has its own limits: it takes a
+  ticket when Claude is busy or at a limit (money tickets only on Opus), and it runs the board agents `gemini-*` under their own
+  names. 0 switches it off.
+- `duet_max_tickets`: 0 to 4, tickets the dispatcher may assign to the agent `duet` at once. Claude Duet has no CLI or API, so
+  the dispatcher does not start it: Duet takes the tickets assigned to `duet` by itself, and uses the same limits as Claude. 0
+  switches it off.
 - `project_roles`: project name → `money`, `analysis`, `release`, `code` or `text`. A PATCH changes only the projects it names. The role follows a renamed project and goes away with a deleted one, so agents get **403** when they rename or delete a project that has a role.
 - `role_models`: the first model and effort of a role's list of models. Keys: `money`, `money/review` (the list for
   reviewing money tickets), `analysis`, `release`, `code`, `text`. Values: `{"model", "effort"}` with `model` one of `fable`,
