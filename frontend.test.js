@@ -393,12 +393,12 @@ test('settings show Antigravity and Gemini API fallbacks, worker slots and gemin
   await ag.dispatch('change', { target: { value: '' } })
   const sent = a.requests.filter(([url, o]) => url.endsWith('/agent-settings') && o?.method === 'PATCH').map(([, o]) => JSON.parse(o.body))
   assert.deepEqual(sent, [{ ag_max_workers: 0 }, { ag_max_workers: null }])
-  // Names are unique whatever their case, and only agents run on Antigravity: a human gemini-coder is not one.
-  a.respond(200, settings([{ name: 'Gemini-Quant', kind: 'agent' }, { name: 'gemini-coder', kind: 'human' }], null))
+  // Only the exact names the dispatcher routes, and only agents: neither Gemini-Quant nor a human gemini-coder is one.
+  a.respond(200, settings([{ name: 'Gemini-Quant', kind: 'agent' }, { name: 'gemini-coder', kind: 'human' }, { name: 'gemini-writer', kind: 'agent' }], null))
   await a.renderSettings()
   text = sdlg.textContent.split('Агенты Antigravity')[1]
-  assert.match(text, /Gemini-QuantТорговые алгоритмы/)
-  assert.doesNotMatch(text, /gemini-coderКод/)
+  assert.match(text, /gemini-writerПонятная документация/)
+  assert.doesNotMatch(text, /Gemini-Quant|gemini-coderКод/)
   // When no gemini/gemini-* agent exists yet, tell the owner where to create them instead of leaving an empty section.
   a.respond(200, settings([{ name: 'gemini-coder', kind: 'human' }, { name: 'worker', kind: 'agent' }], null))
   await a.renderSettings()

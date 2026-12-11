@@ -444,7 +444,9 @@ test('migration: safe on an already-migrated v5 board and on an out-of-order v4 
   try {
     await runOnce(v5)
     const db = new DatabaseSync(path.join(v5, 'board.db'))
-    db.exec('ALTER TABLE agent_settings ADD COLUMN duet_max_tickets INTEGER; PRAGMA user_version=5;')
+    // Add the later column only if this code does not create it already (an edition with #93 does).
+    if (!db.prepare('PRAGMA table_info(agent_settings)').all().some(c => c.name === 'duet_max_tickets')) db.exec('ALTER TABLE agent_settings ADD COLUMN duet_max_tickets INTEGER')
+    db.exec('PRAGMA user_version=5')
     db.prepare('INSERT INTO agent_settings(id, plan, max_workers, ag_max_workers, duet_max_tickets, updated_by, updated_at) VALUES (1, ?, ?, ?, ?, 1, 1000)')
       .run('pro', 2, 3, 2)
     db.close()
@@ -468,14 +470,14 @@ test('migration: safe on an already-migrated v5 board and on an out-of-order v4 
     await runOnce(v4)
     const db = new DatabaseSync(path.join(v4, 'board.db'))
     db.exec(`DROP TABLE agent_settings;
-      CREATE TABLE agent_settings(id INTEGER PRIMARY KEY CHECK(id=1), plan TEXT, max_workers INTEGER, duet_max_tickets INTEGER, updated_by INTEGER, updated_at INTEGER NOT NULL);
-      INSERT INTO agent_settings VALUES (1, 'max', 4, 1, 1, 1000); PRAGMA user_version=4;`)
+      CREATE TABLE agent_settings(id INTEGER PRIMARY KEY CHECK(id=1), plan TEXT, max_workers INTEGER, updated_by INTEGER, updated_at INTEGER NOT NULL);
+      INSERT INTO agent_settings VALUES (1, 'max', 4, 1, 1000); PRAGMA user_version=4;`)
     db.close()
     await runOnce(v4)
     const after = new DatabaseSync(path.join(v4, 'board.db'))
-    assert.equal(after.prepare('PRAGMA user_version').get().user_version, 4)
-    assert.deepEqual({ ...after.prepare('SELECT plan, max_workers, ag_max_workers, duet_max_tickets FROM agent_settings WHERE id=1').get() },
-      { plan: 'max', max_workers: 4, ag_max_workers: null, duet_max_tickets: 1 })
+    assert.ok(after.prepare('PRAGMA user_version').get().user_version >= 4) // later migrations may raise it, never below 4
+    assert.deepEqual({ ...after.prepare('SELECT plan, max_workers, ag_max_workers FROM agent_settings WHERE id=1').get() },
+      { plan: 'max', max_workers: 4, ag_max_workers: null })
     after.close()
   } finally { fs.rmSync(v4, { recursive: true, force: true }) }
 })

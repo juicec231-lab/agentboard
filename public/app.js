@@ -691,9 +691,9 @@ async function renderSettings(keyNotice) {
         }),
         h('p', { class: 'faint' }, tr('agents.tagsHint')),
         h('div', { class: 'section-head' }, tr('agents.agAgents')), h('p', { class: 'faint' }, tr('agents.agAgentsHint')),
-        // Only agents, and names are unique whatever their case: show the name as stored, describe it by its lower-case key.
-        ((agList = AG_AGENTS.map(n => users.find(u => u.kind === 'agent' && u.name.toLowerCase() === n)).filter(Boolean)) => agList.length
-          ? agList.map(u => row(h('span', { class: 'who' }, avatar(u.name, 'agent'), u.name), tr('agent.' + u.name.toLowerCase()), null))
+        // Only agents, by their exact name: the dispatcher (roles.agent_for) routes a ticket to Antigravity only by that.
+        ((agList = AG_AGENTS.filter(n => users.some(u => u.kind === 'agent' && u.name === n))) => agList.length
+          ? agList.map(n => row(h('span', { class: 'who' }, avatar(n, 'agent'), n), tr('agent.' + n), null))
           : h('p', { class: 'faint' }, tr('agents.agAgentsMissing')))()),
       agents.updated_at && h('p', { class: 'faint' }, tr('agents.updated', { name: agents.updated_by || tr('someone'), when: when(agents.updated_at) }))]
   } else {
