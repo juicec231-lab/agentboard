@@ -259,7 +259,8 @@ function updateAgentSettings(b, me) {
   for (const k of Object.keys(b)) need(['plan', 'max_workers', 'ag_max_workers', 'project_roles', 'role_models'].includes(k), 400, `unknown setting "${k}"`)
   need(plan === null || PLANS.includes(plan), 400, `plan must be one of ${PLANS.join(', ')} or null`)
   need(max_workers === null || (Number.isInteger(max_workers) && max_workers >= 1 && max_workers <= MAX_WORKERS), 400, `max_workers must be 1-${MAX_WORKERS} or null`)
-  // 0 switches Antigravity off: its tickets and the gemini-* agents go on through Claude or the Gemini API.
+  // 0 switches Antigravity off: other tickets go on with Claude or the Gemini API, gemini-* agents with the Gemini API
+  // (their money, release and model-tagged tickets wait for Antigravity: roles.choose).
   need(ag_max_workers === null || (Number.isInteger(ag_max_workers) && ag_max_workers >= 0 && ag_max_workers <= AG_MAX_WORKERS), 400,
     `ag_max_workers must be 0-${AG_MAX_WORKERS} or null`)
   need(project_roles && typeof project_roles === 'object' && !Array.isArray(project_roles), 400, 'project_roles must be an object of project names and roles')
