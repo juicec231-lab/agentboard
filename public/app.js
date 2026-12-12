@@ -694,7 +694,15 @@ async function renderSettings(keyNotice) {
         // Only agents, by their exact name: the dispatcher (roles.agent_for) routes a ticket to Antigravity only by that.
         ((agList = AG_AGENTS.filter(n => users.some(u => u.kind === 'agent' && u.name === n))) => agList.length
           ? agList.map(n => row(h('span', { class: 'who' }, avatar(n, 'agent'), n), tr('agent.' + n), null))
-          : h('p', { class: 'faint' }, tr('agents.agAgentsMissing')))()),
+          : h('p', { class: 'faint' }, tr('agents.agAgentsMissing')))(),
+        // Claude Duet has no CLI or API: it takes the tickets the dispatcher assigns to the "duet" agent by itself.
+        h('div', { class: 'section-head' }, tr('agents.duet')), h('p', { class: 'faint' }, tr('agents.duetHint')),
+        row(tr('agents.duetTickets'), tr('agents.duetTicketsHint'), pick(tr('agents.duetTickets'), agents.duet_max_tickets == null ? null : String(agents.duet_max_tickets),
+          [['0', tr('agents.agOff')], ...['1', '2', '3', '4'].map(n => [n, n])], v => save({ duet_max_tickets: v === null ? null : +v }))),
+        // Names are unique whatever their case, and the dispatcher (duet_user) matches "duet" the same way, agents only.
+        ((duet = users.find(u => u.kind === 'agent' && u.name.toLowerCase() === 'duet')) => duet
+          ? row(h('span', { class: 'who' }, avatar(duet.name, 'agent'), duet.name), tr('agent.duet'), null)
+          : h('p', { class: 'faint' }, tr('agents.duetMissing')))()),
       agents.updated_at && h('p', { class: 'faint' }, tr('agents.updated', { name: agents.updated_by || tr('someone'), when: when(agents.updated_at) }))]
   } else {
     const agent = S.newKind === 'agent'
