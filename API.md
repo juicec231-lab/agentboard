@@ -170,9 +170,10 @@ The board only stores these. The program that starts the agents reads them on ea
   when there is no access: other tickets go on with Claude or the Gemini API, the gemini agents with the Gemini API.
 - `duet_max_tickets`: 0 to 4, tickets the dispatcher may assign to the agent `duet` at once (null: the dispatcher's value, 1).
   Claude Duet has no CLI or API, so the dispatcher does not start it: Duet takes the tickets assigned to `duet` by itself and
-  uses the same limits as Claude, so its tickets count in the Claude workers. The board never waits for Duet: it gets no
-  ticket when there is no agent `duet`, when this is 0 or when Claude is at a limit, and a ticket it does not start in 30
-  minutes, or leaves silent for 2 hours, goes back to the queue (Duet then gets no new ticket for an hour).
+  uses the same limits as Claude, so its tickets take Claude worker slots (`max_workers` caps it too). The board never waits
+  for Duet: it gets no ticket when there is no agent `duet`, when this is 0 or when Claude or Opus is at a limit, and a ticket
+  it does not start in 30 minutes, or leaves silent for 2 hours (the dispatcher's online time), goes back to the queue (Duet
+  then gets no new ticket for up to an hour, until it acts again).
 - `project_roles`: project name → `money`, `analysis`, `release`, `code` or `text`. A PATCH changes only the projects it names. The role follows a renamed project and goes away with a deleted one, so agents get **403** when they rename or delete a project that has a role.
 - `role_models`: the first model and effort of a role's list of models. Keys: `money`, `money/review` (the list for
   reviewing money tickets), `analysis`, `release`, `code`, `text`. Values: `{"model", "effort"}` with `model` one of `fable`,
