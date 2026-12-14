@@ -14,13 +14,13 @@ const ticket42 = { id: 42, title, column: 'in-progress', project, projects: [pro
 
 async function board(page, list = [ticket42]) {
   const tickets = new Map(list.map(t => [t.id, { ...t, updated_at: new Date().toISOString() }]))
-  const agents = { plan: null, max_workers: null, project_roles: {}, role_models: {}, updated_by: null, updated_at: null }
+  const agents = { plan: null, max_workers: null, ag_max_workers: null, project_roles: {}, role_models: {}, updated_by: null, updated_at: null }
   await page.route('http://board.test/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname, one = /^\/api\/tickets\/(\d+)$/.exec(path)
     if (path === '/api/me') return route.fulfill({ json: { id: 7, name: user } })
     if (path === '/api/board') return route.fulfill({ json: { columns, projects: projects.map((name, i) => ({ name, color: colors[i] })), users: [{ id: 7, name: user, kind: 'agent' }] } })
     if (path === '/api/events') return route.fulfill({ json: list.flatMap(t => (t.events ?? []).map(e => ({ ...e, ticket_id: t.id, ticket_title: t.title }))) })
-    if (path === '/api/users') return route.fulfill({ json: [] })
+    if (path === '/api/users') return route.fulfill({ json: [{ id: 8, name: 'gemini-quant', kind: 'agent', has_key: true }] })
     if (path === '/api/agent-settings') {
       if (route.request().method() === 'PATCH') {
         const { project_roles, role_models, ...rest } = route.request().postDataJSON()
@@ -351,11 +351,14 @@ for (const width of [320, 390, 1200]) {
     }
     expect(await save('Тариф Claude', 'pro')).toEqual({ plan: 'pro' })
     expect(await save('Воркеров одновременно', '2')).toEqual({ max_workers: 2 })
+    expect(await save('Воркеров Antigravity', '0')).toEqual({ ag_max_workers: 0 })
     expect(await save('Роль для Radiant', 'money')).toEqual({ project_roles: { Radiant: 'money' } })
     expect(await save('Тариф Claude', '')).toEqual({ plan: null })
     expect(await save('Первая модель для роли Код', 'fable')).toEqual({ role_models: { code: { model: 'fable', effort: null } } })
     expect(await save('Глубина для роли Код', 'xhigh')).toEqual({ role_models: { code: { model: 'fable', effort: 'xhigh' } } })
     await expect(dlg).toContainText('Fable · очень высокая → Opus · средняя')
+    await expect(dlg).toContainText('Gemini 4 (Gemini API) · высокая')
+    await expect(dlg).toContainText('gemini-quant')
     await expect(dlg).toContainText('Последнее изменение: owner')
     expect(await dlg.evaluate(d => Math.min(...[...d.querySelectorAll('.agents .item > .grow')].map(e => e.getBoundingClientRect().width)))).toBeGreaterThan(60)
     await page.screenshot({ path: info.outputPath('agents.png') })
