@@ -1,6 +1,7 @@
 /** One local Agentboard assignment per launchd tick. No model call on an empty queue. */
 import {execFileSync, spawnSync} from 'node:child_process'
 import {existsSync, statSync, realpathSync, writeFileSync, readFileSync, appendFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
 import {homedir} from 'node:os'
 import {join, dirname} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -104,6 +105,24 @@ export function eligibleFile(name) {
     && !/[\r\n\0]|(^|\/)(?:credentials?|secrets?|settings_history|token|config\.yaml|promoted\.yaml)(?:\.|\/|$)|\.(?:log|db|sqlite|zip|key|pem|env|csv|jsonl|p12)$/i.test(name)
 }
 
+export function fingerprint(dir,id,branch) {
+  const sha = git(dir,'rev-parse','HEAD')
+  requireOk(branch.startsWith('codex/'+id+'-') && git(dir,'branch','--show-current')===branch)
+  requireOk(!git(dir,'diff','--cached','--name-only'))
+  const files=git(dir,'ls-files','-z','--modified','--others','--exclude-standard').split('\0').filter(Boolean).sort()
+  const changes = files.map(name=>{
+    requireOk(eligibleFile(name))
+    const path=join(dir,name)
+    requireOk(realpathSync(path)===path && statSync(path).isFile() && statSync(path).size<2_000_000)
+    return [name,statSync(path).mode,createHash('sha256').update(readFileSync(path)).digest('hex')]
+  })
+  return {id,dir,branch,sha,changes}
+}
+
+export function matches(saved,current) {
+  return Boolean(saved && current.changes.length && JSON.stringify(saved)===JSON.stringify(current))
+}
+
 // Commit only an exact declared list in a tree that was clean at the beginning.
 export function saveChanges(dir,id,branch,before,files) {
   requireOk(before && git(dir,'rev-parse','HEAD')===before && git(dir,'branch','--show-current')===branch)
@@ -167,7 +186,9 @@ async function run(mode) {
     t=await current()
   }
   requireOk(t.column==='in-progress')
-  const before=git(dir,'status','--porcelain') ? null : git(dir,'rev-parse','HEAD')
+  const initial=fingerprint(dir,id,branch)
+  if(initial.changes.length) return log('waiting-for-dirty-worktree-decision',id)
+  const before=initial.sha
   const worker=spawnSync(join(home,'.local/bin/codex'),['exec','--ephemeral','--ignore-user-config',
     '-c','permissions.hourly={extends=":workspace",filesystem={"~/.config/agentboard"="deny","~/.ssh"="deny","~/.codex/auth.json"="deny","~/.config/gh"="deny","~/agent-ops"="deny","~/.tradebot"="deny","~/Downloads"="deny",":workspace_roots"={"**/*.env"="deny","**/.env*"="deny"}}}','-c','default_permissions="hourly"',
     '--output-schema',join(here,'result.schema.json'), '--color','never','-'],

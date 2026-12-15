@@ -43,3 +43,11 @@ test('reject credentials, absolute paths, traversal and protected files',async()
     assert.equal(eligibleFile(name),false)
   assert.ok(eligibleFile('tests/test_board91.py'))
 })
+
+test('a stale snapshot can never authorize edits',async()=>{
+  const {matches}=await import('./tools/codex-hourly.mjs')
+  const saved={branch:'codex/1-hourly',sha:'abc',id:1,dir:'/example',changes:[['a',420,'x']]}
+  assert.ok(matches(saved,{...saved}))
+  for(const change of [{id:2},{sha:'xyz'},{dir:'/other'},{branch:'main'},{changes:[]},{changes:[['a',420,'y']]}])
+    assert.equal(matches(saved,{...saved,...change}),false)
+})
