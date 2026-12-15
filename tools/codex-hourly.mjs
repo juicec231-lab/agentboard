@@ -348,7 +348,7 @@ async function run(mode) {
       result.summary='Не удалось зафиксировать все изменения в рабочем дереве. Проверить '+branch+'. '+result.summary
     }
   }
-  const summary=clean(result.summary).slice(0,2700)
+  const summary=clean(result.summary).slice(0,2700).trim()
   requireOk(summary.trim() && !summary.includes(key))
   let payload={if_column:'in-progress',comment:'## Workpad\n'+summary}
   if(result.status==='review' && !git(dir,'status','--porcelain')) {

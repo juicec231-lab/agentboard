@@ -72,6 +72,7 @@ test('explain partial changes without publishing content or accepting missing ch
 import fs from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {tmpdir} from 'node:os'
+import {summarizeScores} from './tools/ticket-metrics.mjs'
 import {join} from 'node:path'
 
 // Real Git and controller, fake loopback board and CLI. No network or account required.
@@ -102,7 +103,7 @@ case "$(cat "$HOME/action")" in
   limit) echo partial >> a.txt; echo "usage limit reached" >&2; exit 1 ;;
   more) echo extra > new.txt; echo '{"status":"continue","summary":"more","files":[]}' ;;
   finish) grep -q '"resumeFiles":\\["a.txt","new.txt"\\]' || exit 4
-    echo '{"status":"review","summary":"checked","files":["a.txt","new.txt"]}' ;;
+    echo '{"status":"review","summary":"  checked   ","files":["a.txt","new.txt"]}' ;;
 esac
 `,{mode:0o700})
   fs.writeFileSync(join(home,'board.mjs'),`
@@ -129,7 +130,7 @@ globalThis.fetch=async(url,opts)=>{
 }
 
 test('limit then continue then review commits the full verified worktree',()=>{
-  const {dir,state,git,tick}=fixture()
+  const {home,dir,state,git,tick}=fixture()
   assert.equal(tick('limit'),'limit-retry-next-hour')
   assert.equal(fs.statSync(state).mode & 0o777,0o600)
   assert.equal(JSON.parse(fs.readFileSync(state)).changes.length,1)
@@ -137,6 +138,9 @@ test('limit then continue then review commits the full verified worktree',()=>{
   assert.equal(JSON.parse(fs.readFileSync(state)).changes.length,2)
   assert.equal(tick('finish'),'in-review')
   assert.equal(JSON.parse(fs.readFileSync(state)),null)
+  const scores=JSON.parse(fs.readFileSync(join(home,'code/juicec231-lab-agentboard/BOARD/scores.json')))
+  assert.deepEqual(scores.tickets['7'].checks,['checked'])
+  assert.equal(summarizeScores(scores).byComplexity.unknown.tickets,1)
   assert.equal(git(dir,'status','--porcelain'),'')
   assert.equal(git(dir,'show','HEAD:a.txt'),'start\npartial')
   assert.equal(git(dir,'show','HEAD:new.txt'),'extra')
