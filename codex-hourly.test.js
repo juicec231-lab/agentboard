@@ -36,3 +36,10 @@ test('remove credentials before including ticket text',()=>{
   assert.ok(!clean('Bearer '+value).includes(value))
   assert.ok(!prompt({...item,body:value,events:[{type:'comment',body:value}]}).includes(value))
 })
+
+test('reject credentials, absolute paths, traversal and protected files',async()=>{
+  const {eligibleFile}=await import('./tools/codex-hourly.mjs')
+  for(const name of ['../outside','/tmp/other','.env','bot/.env.local','a.pem','a.zip','.git/config','data/trades.csv','config.yaml'])
+    assert.equal(eligibleFile(name),false)
+  assert.ok(eligibleFile('tests/test_board91.py'))
+})
