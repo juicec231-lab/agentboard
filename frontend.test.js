@@ -368,11 +368,13 @@ test('settings show Antigravity and Gemini API fallbacks, worker slots and gemin
   await a.renderSettings()
   let text = sdlg.textContent
   assert.match(text, /Воркеров Antigravity/)
-  assert.match(text, /Деньги \[деньги\]Opus · высокая → Fable · высокая → Opus \(Antigravity\) · высокая/)
+  assert.match(text, /Деньги \[деньги\]Opus · высокая → Fable · высокая → Opus \(Antigravity\) · высокая → Gemini 4 Argon \(Antigravity\) · высокая → Gemini 4 \(Antigravity\) · высокая/)
   // textContent has no line breaks: take each role's list alone, up to its model picker ("Авто").
   const chainOf = head => text.split(head)[1].split('Авто')[0]
-  for (const head of ['Деньги [деньги]', 'Деньги: проверка [деньги]']) assert.doesNotMatch(chainOf(head), /Gemini/) // money never falls back to Gemini models
-  assert.doesNotMatch(chainOf('Сборка [сборка]'), /Gemini/) // release never uses Gemini
+  for (const head of ['Деньги [деньги]', 'Деньги: проверка [деньги]', 'Сборка [сборка]']) {
+    assert.match(chainOf(head), /→ Opus \(Antigravity\) · высокая → Gemini 4 Argon \(Antigravity\) · высокая → Gemini 4 \(Antigravity\) · высокая$/)
+    assert.doesNotMatch(chainOf(head), /Gemini API/) // money and release fall back to Antigravity Gemini, never Gemini API
+  }
   assert.match(chainOf('Анализ [анализ]'), /→ Gemini 4 \(Gemini API\) · высокая$/)
   assert.match(text, /Код \[код\]Opus · средняя → Sonnet · высокая → Fable · средняя → Haiku · высокая → Opus \(Antigravity\) · средняя → Gemini 4 \(Antigravity\) · высокая → Gemini 4 \(Gemini API\) · высокая/)
   assert.match(text, /Текст \[текст\]Sonnet · средняя → Haiku · средняя → Opus · низкая → Gemini 4 \(Antigravity\) · средняя → Opus \(Antigravity\) · низкая → Gemini 4 \(Gemini API\) · средняя/)

@@ -157,7 +157,7 @@ kb project delete -- --renamed
 ### Agent settings
 
 ```json
-{"plan":"auto","max_workers":3,"ag_max_workers":1,"project_roles":{"testidea":"money"},"role_models":{"code":{"model":"fable","effort":"high"}},
+{"plan":"auto","max_workers":3,"ag_max_workers":1,"duet_max_tickets":1,"project_roles":{"testidea":"money"},"role_models":{"code":{"model":"fable","effort":"high"}},
  "updated_by":"nikita","updated_at":"2026-12-04T12:00:00.000Z"}
 ```
 
@@ -165,7 +165,7 @@ The board only stores these. The program that starts the agents reads them on ea
 
 - `plan`: `auto`, `max` or `pro`. `max_workers`: 1 to 4 (Claude workers at once).
 - `ag_max_workers`: 0 to 4, Antigravity workers at once, besides the Claude ones. Antigravity has its own limits: it takes a
-  ticket when Claude is busy or at a limit (money tickets only on Opus), and it runs the board agents `gemini` and `gemini-*` under
+  ticket when Claude is busy or at a limit (money and release use Antigravity Opus first, then Gemini on Antigravity only), and it runs the board agents `gemini` and `gemini-*` under
   their own names (they fall back to the Gemini API, except money, release and tickets naming a model). 0 switches it off
   when there is no access: other tickets go on with Claude or the Gemini API, the gemini agents with the Gemini API.
 - `duet_max_tickets`: 0 to 4, tickets the dispatcher may assign to the agent `duet` at once (null: the dispatcher's value, 1).

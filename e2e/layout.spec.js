@@ -14,7 +14,7 @@ const ticket42 = { id: 42, title, column: 'in-progress', project, projects: [pro
 
 async function board(page, list = [ticket42]) {
   const tickets = new Map(list.map(t => [t.id, { ...t, updated_at: new Date().toISOString() }]))
-  const agents = { plan: null, max_workers: null, ag_max_workers: null, project_roles: {}, role_models: {}, updated_by: null, updated_at: null }
+  const agents = { plan: null, max_workers: null, ag_max_workers: null, duet_max_tickets: null, project_roles: {}, role_models: {}, updated_by: null, updated_at: null }
   await page.route('http://board.test/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname, one = /^\/api\/tickets\/(\d+)$/.exec(path)
     if (path === '/api/me') return route.fulfill({ json: { id: 7, name: user } })
@@ -352,11 +352,13 @@ for (const width of [320, 390, 1200]) {
     expect(await save('Тариф Claude', 'pro')).toEqual({ plan: 'pro' })
     expect(await save('Воркеров одновременно', '2')).toEqual({ max_workers: 2 })
     expect(await save('Воркеров Antigravity', '0')).toEqual({ ag_max_workers: 0 })
+    expect(await save('Тикетов Duet одновременно', '1')).toEqual({ duet_max_tickets: 1 })
     expect(await save('Роль для Radiant', 'money')).toEqual({ project_roles: { Radiant: 'money' } })
     expect(await save('Тариф Claude', '')).toEqual({ plan: null })
     expect(await save('Первая модель для роли Код', 'fable')).toEqual({ role_models: { code: { model: 'fable', effort: null } } })
     expect(await save('Глубина для роли Код', 'xhigh')).toEqual({ role_models: { code: { model: 'fable', effort: 'xhigh' } } })
     await expect(dlg).toContainText('Fable · очень высокая → Opus · средняя')
+    await expect(dlg).toContainText('Gemini 4 Argon (Antigravity) · высокая')
     await expect(dlg).toContainText('Gemini 4 (Gemini API) · высокая')
     await expect(dlg).toContainText('gemini-quant')
     await expect(dlg).toContainText('Последнее изменение: owner')

@@ -433,15 +433,16 @@ function withTag(title, kind, key) {
 // Keys are those of role_models in the agent settings (roles.SETTING_KEYS): "money/review" is the list for reviews.
 // The ag- and gapi- entries at the end run on Antigravity and the Gemini API (each with its own limits) when Claude is busy or at a limit.
 const ROLE_MODELS = {
-  money: [['opus', 'high'], ['fable', 'high'], ['ag-opus', 'high']], 'money/review': [['fable', 'high'], ['opus', 'xhigh'], ['ag-opus', 'high']],
+  money: [['opus', 'high'], ['fable', 'high'], ['ag-opus', 'high'], ['ag-argon', 'high'], ['ag-gemini', 'high']],
+  'money/review': [['fable', 'high'], ['opus', 'xhigh'], ['ag-opus', 'high'], ['ag-argon', 'high'], ['ag-gemini', 'high']],
   analysis: [['fable', 'high'], ['opus', 'high'], ['sonnet', 'high'], ['ag-opus', 'high'], ['ag-gemini', 'high'], ['gapi-gemini', 'high']],
-  release: [['opus', 'high'], ['fable', 'medium'], ['sonnet', 'high'], ['ag-opus', 'high']],
+  release: [['opus', 'high'], ['fable', 'medium'], ['sonnet', 'high'], ['ag-opus', 'high'], ['ag-argon', 'high'], ['ag-gemini', 'high']],
   code: [['opus', 'medium'], ['sonnet', 'high'], ['fable', 'medium'], ['haiku', 'high'], ['ag-opus', 'medium'], ['ag-gemini', 'high'], ['gapi-gemini', 'high']],
   text: [['sonnet', 'medium'], ['haiku', 'medium'], ['opus', 'low'], ['ag-gemini', 'medium'], ['ag-opus', 'low'], ['gapi-gemini', 'medium']],
 }
 // Only Claude models can be chosen in Settings and in tickets; the Antigravity and Gemini API ones are shown in the lists.
 const MODEL_NAMES = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }
-const CHAIN_NAMES = { ...MODEL_NAMES, 'ag-opus': 'Opus (Antigravity)', 'ag-gemini': 'Gemini 4 (Antigravity)', 'gapi-gemini': 'Gemini 4 (Gemini API)' }
+const CHAIN_NAMES = { ...MODEL_NAMES, 'ag-opus': 'Opus (Antigravity)', 'ag-argon': 'Gemini 4 Argon (Antigravity)', 'ag-gemini': 'Gemini 4 (Antigravity)', 'gapi-gemini': 'Gemini 4 (Gemini API)' }
 // Board agents that run on Antigravity under their own name (roles.agent_for / roles.AGENTS); "gemini" routes by the title.
 const AG_AGENTS = ['gemini', 'gemini-analyst', 'gemini-architect', 'gemini-coder', 'gemini-designer', 'gemini-quant', 'gemini-reverser',
   'gemini-reviewer', 'gemini-scout', 'gemini-writer']
