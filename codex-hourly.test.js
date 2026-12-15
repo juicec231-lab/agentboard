@@ -158,3 +158,46 @@ for(const drift of ['content','branch','HEAD','index']) test('no second worker a
   assert.equal(fs.readFileSync(join(home,'calls'),'utf8'),'started\n')
   assert.equal(git(dir,'status','--porcelain'),before)
 })
+
+function checkpointFixture(home,dir) {
+  const script=join(process.cwd(),'tools/codex-hourly.mjs')
+  const env={HOME:home,PATH:process.env.PATH,USER:'fixture',AGENTBOARD_KEY:'fixture-key'}
+  return JSON.parse(execFileSync(process.execPath,['--import',join(home,'board.mjs'),script,'--checkpoint','7'],
+    {cwd:dir,env,encoding:'utf8',stdio:'pipe'})).status
+}
+
+test('interactive checkpoint selects the registered branch with staged files among two candidates',()=>{
+  const {home,dir,git,tick,state}=fixture()
+  const other=join(home,'code/old-proposal')
+  git(dir,'worktree','add','-b','codex/7-proposal',other)
+  fs.appendFileSync(join(dir,'a.txt'),'prepared\n')
+  fs.writeFileSync(join(dir,'new.txt'),'reviewed\n')
+  git(dir,'add','a.txt','new.txt')
+  assert.equal(checkpointFixture(home,dir),'checkpoint-saved')
+  assert.equal(JSON.parse(fs.readFileSync(state)).changes.length,2)
+  assert.throws(()=>checkpointFixture(home,other))
+  assert.equal(tick('finish'),'in-review')
+  assert.equal(git(dir,'show','HEAD:a.txt'),'start\nprepared')
+  assert.equal(git(other,'show','HEAD:a.txt'),'start')
+  assert.equal(git(dir,'status','--porcelain'),'')
+})
+
+test('ambiguity is reported when no checkpoint exists, even if one branch is named hourly',()=>{
+  const {home,dir,git,tick}=fixture()
+  git(dir,'worktree','add','-b','codex/7-old',join(home,'code/old-proposal'))
+  assert.equal(tick('finish'),'decision-needed')
+  assert.match(fs.readFileSync(join(home,'patches'),'utf8'),/несколько веток/)
+  assert.ok(!fs.existsSync(join(home,'calls')))
+})
+
+test('edits after interactive staging stop the worker and leave the index intact',()=>{
+  const {home,dir,git,tick}=fixture()
+  fs.appendFileSync(join(dir,'a.txt'),'prepared\n')
+  git(dir,'add','a.txt')
+  checkpointFixture(home,dir)
+  fs.appendFileSync(join(dir,'a.txt'),'other change\n')
+  assert.equal(tick('finish'),'decision-needed')
+  assert.match(fs.readFileSync(join(home,'patches'),'utf8'),/SHA-256 a.txt/)
+  assert.equal(git(dir,'show',':a.txt'),'start\nprepared')
+  assert.ok(!fs.existsSync(join(home,'calls')))
+})

@@ -59,7 +59,7 @@ function workspace(t) {
   const matches = lines.filter(x=>x.includes('\nbranch refs/heads/codex/'+t.id+'-'))
   const automated = matches.find(x=>x.includes('\nbranch refs/heads/'+name+'\n') || x.endsWith('/'+name))
   const resuming = t.column === 'in-progress'
-  if (resuming && !automated && matches.length>1) throw Error('ambiguous')
+  if (resuming && matches.length>1) throw Error('ambiguous')
   const previous = automated || (resuming && matches[0])
   const dir = previous ? previous.split('\n')[0].slice(9) : join(root,'codex-'+t.id+'-hourly')
   if (!previous) {
@@ -107,18 +107,30 @@ export function eligibleFile(name) {
     && !/[\r\n\0]|(^|\/)(?:credentials?|secrets?|settings_history|token|config\.yaml|promoted\.yaml)(?:\.|\/|$)|\.(?:log|db|sqlite|zip|key|pem|env|csv|jsonl|p12)$/i.test(name)
 }
 
+function indexHash(dir) {
+  const raw=git(dir,'diff','--cached','--no-renames','--raw','--no-abbrev','-z')
+  return raw ? createHash('sha256').update(raw).digest('hex') : null
+}
+
+function changedFiles(dir) {
+  const paths=(...args)=>git(dir,...args).split('\0').filter(Boolean)
+  const staged=paths('diff','--cached','--no-renames','--name-only','-z')
+  const edits=paths('ls-files','-z','--modified','--others','--exclude-standard')
+  requireOk(!git(dir,'ls-files','-u') && !git(dir,'diff','--cached','--no-renames','--diff-filter=D','--name-only'))
+  return [...new Set([...edits,...staged])].sort()
+}
+
 export function fingerprint(dir,id,branch) {
   const sha = git(dir,'rev-parse','HEAD')
   requireOk(branch.startsWith('codex/'+id+'-') && git(dir,'branch','--show-current')===branch)
-  requireOk(!git(dir,'diff','--cached','--name-only'))
-  const files=git(dir,'ls-files','-z','--modified','--others','--exclude-standard').split('\0').filter(Boolean).sort()
+  const index=indexHash(dir), files=changedFiles(dir)
   const changes = files.map(name=>{
     requireOk(eligibleFile(name))
     const path=join(dir,name)
     requireOk(realpathSync(path)===path && statSync(path).isFile() && statSync(path).size<2_000_000)
     return [name,statSync(path).mode,createHash('sha256').update(readFileSync(path)).digest('hex')]
   })
-  return {id,dir,branch,sha,changes}
+  return {id,dir,branch,sha,changes,...(index ? {index} : {})}
 }
 
 export function matches(saved,current) {
@@ -153,6 +165,7 @@ export function differences(saved,current) {
   const reasons=[]
   if(saved.dir!==current.dir || saved.id!==current.id) reasons.push('Другая рабочая копия или номер тикета')
   if(saved.branch!==current.branch) reasons.push('Сменилась ветка')
+  if(saved.index!==current.index) reasons.push('Изменился индекс Git')
   if(saved.sha!==current.sha) reasons.push('Сменился HEAD '+saved.sha.slice(0,10)+' → '+current.sha.slice(0,10))
   const files=rows=>new Map(rows.map(([f,m,h])=>[f,[m,h]]))
   const a=files(saved.changes), b=files(current.changes)
@@ -184,7 +197,7 @@ export function inspectTree(t,saved) {
     dir=workspace(t)
     branch=git(dir,'branch','--show-current')
   }
-  if(git(dir,'diff','--cached','--name-only')) return {issues:['Изменился индекс Git']}
+  if(indexHash(dir)!==(saved?.index??null)) return {issues:['Изменился индекс Git']}
   if(git(dir,'diff','--diff-filter=D','--name-only')) return {issues:['В рабочей копии удалён отслеживаемый файл']}
   const current=fingerprint(dir,t.id,branch)
   return {current,issues:differences(saved,current)}
@@ -202,12 +215,13 @@ async function decision(t,me,current,saved,issues) {
 }
 
 // Commit only the complete file list from a clean start or a verified checkpoint.
-export function saveChanges(dir,id,branch,before,files) {
+export function saveChanges(dir,id,branch,before,files,index=null) {
   requireOk(before && git(dir,'rev-parse','HEAD')===before && git(dir,'branch','--show-current')===branch)
   requireOk(branch.startsWith('codex/'+id+'-') && Array.isArray(files) && files.length>0)
-  const actual=git(dir,'ls-files','-z','--modified','--others','--exclude-standard').split('\0').filter(Boolean)
+  const actual=changedFiles(dir)
+  requireOk(indexHash(dir)===index)
   requireOk(actual.length===files.length && new Set(files).size===files.length && files.every(f=>actual.includes(f)))
-  requireOk(!git(dir,'diff','--cached','--name-only') && !git(dir,'diff','--diff-filter=D','--name-only'))
+  requireOk(!git(dir,'diff','--diff-filter=D','--name-only'))
   for(const f of files) {
     requireOk(eligibleFile(f))
     const p=join(dir,f)
@@ -227,12 +241,32 @@ function record(t,branch,sha,column,summary) {
   requireOk(git(cwd,'branch','--show-current')==='codex/rules' && !git(cwd,'status','--porcelain','--',file,lessons))
   const data=JSON.parse(readFileSync(join(cwd,file),'utf8'))
   const id=String(t.id)
-  data.tickets[id]={...data.tickets[id],project:t.project,agents:['codex'],complexity:null,result:column,
-    checks:[summary],review:null,steps:null,active_minutes:null,tokens:null,branch,commit:sha}
+  const old=data.tickets[id] || {}
+  data.tickets[id]={steps:null,active_minutes:null,tokens:null,...old,project:t.project,
+    agents:[...new Set([...(old.agents || []),'codex'])],complexity:old.complexity??null,result:column,
+    checks:[...new Set([...(old.checks || []),summary])],review:null,
+    branch:branch??old.branch??null,commit:sha??old.commit??null}
   writeFileSync(join(cwd,file),JSON.stringify(data,null,2)+'\n')
   appendFileSync(join(cwd,lessons),'\n- #'+id+' · '+column+' · '+summary.replace(/\s+/g,' ').slice(0,190).trim()+'\n')
   git(cwd,'diff','--check','--',file,lessons)
   git(cwd,'commit','--only','-m','Record hourly result #'+id,'--',file,lessons)
+}
+
+// The interactive executor calls this from its own worktree after inspecting
+// the diff. Never infer which branch is active from worktree order or mtime.
+async function checkpoint(me,id) {
+  requireOk(Number.isSafeInteger(id) && id>0)
+  const path='tickets/'+id, t=await api(path)
+  requireOk(t.id===id && assigned(t,me) && t.column==='in-progress')
+  const dir=realpathSync(process.cwd()), branch=git(dir,'branch','--show-current')
+  const previous=readCheckpoint(id)
+  requireOk(!previous || (previous.dir===dir && previous.branch===branch))
+  const state=fingerprint(dir,id,branch)
+  // A rejected or stale branch must not replace the last good checkpoint.
+  const check=inspectTree(t,state)
+  requireOk(!check.issues.length && unchanged(t,await api(path),me) && !pause())
+  writeCheckpoint(id,state)
+  log('checkpoint-saved',id)
 }
 
 async function run(mode) {
@@ -241,6 +275,7 @@ async function run(mode) {
   requireOk(key && (statSync(join(home,'.config/agentboard/codex.env')).mode & 0o077)===0)
   const me = await api('me')
   requireOk(me.name==='codex' && me.kind==='agent')
+  if(mode==='--checkpoint') return checkpoint(me,Number(process.argv[3]))
   const queue = col=>api('tickets?limit=500&assignee=me&column='+col)
   const candidate = choose(await queue('in-progress'),await queue('to-do'),me)
   if (!candidate) return log('idle')
@@ -266,7 +301,9 @@ async function run(mode) {
   try {
     saved=readCheckpoint(id)
     inspection=inspectTree(t,saved)
-  } catch {
+  } catch (error) {
+    if(error.message==='ambiguous') return decision(t,me,current,null,
+      ['Найдено несколько веток codex/'+id+'- без контрольной записи. Нужна проверка и выбор рабочей копии'])
     return decision(t,me,current,saved,['Не удалось проверить контрольную запись, рабочую копию или допустимость файлов'])
   }
   if(inspection.issues.length) return decision(t,me,current,saved,inspection.issues)
@@ -287,6 +324,7 @@ async function run(mode) {
   } catch {
     return decision(t,me,current,initial,['Во время работы изменилась ветка, индекс или появились недопустимые файлы'])
   }
+  if(after.index!==initial.index) return decision(t,me,current,initial,['Во время работы изменился индекс Git'])
   if(after.sha!==before) return decision(t,me,current,initial,['Во время работы сменился HEAD'])
   if(worker.status!==0 && limited(worker.stderr)) {
     writeCheckpoint(id,after)
@@ -303,7 +341,7 @@ async function run(mode) {
   if(result.status==='continue') writeCheckpoint(id,after)
   if (result.status==='review' && git(dir,'status','--porcelain')) {
     try {
-      saveChanges(dir,id,branch,before,result.files)
+      saveChanges(dir,id,branch,before,result.files,initial.index)
       requireOk(!git(dir,'status','--porcelain'))
     } catch {
       result.status='blocked'
