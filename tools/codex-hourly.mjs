@@ -1,7 +1,7 @@
 /** One local Agentboard assignment per launchd tick. No model call on an empty queue. */
 import {execFileSync, spawnSync} from 'node:child_process'
-import {existsSync, statSync, realpathSync, writeFileSync, readFileSync, appendFileSync} from 'node:fs'
-import {createHash} from 'node:crypto'
+import {renameSync, existsSync, statSync, realpathSync, writeFileSync, readFileSync, appendFileSync} from 'node:fs'
+import {createHash,randomUUID} from 'node:crypto'
 import {homedir} from 'node:os'
 import {join, dirname} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -39,7 +39,8 @@ export function choose(active, todo, me, now=Date.now()) {
     if (own.length !== 1 || !(now-Date.parse(own[0].updated_at) >= 3600000)) return null
     return own[0]
   }
-  return todo.find(t=>assigned(t,me)) ?? null
+  const queued=todo.filter(t=>assigned(t,me))
+  return queued.find(t=>t.project==='testidea') ?? queued[0] ?? null
 }
 
 export function clean(s) {
@@ -50,7 +51,7 @@ export function clean(s) {
 
 function git(cwd,...args) {
   return execFileSync('/usr/bin/git',['-c','core.hooksPath=/dev/null',...args],
-    {cwd,env:safeEnv,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000}).trim()
+    {cwd,env:safeEnv,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000}).replace(/\n$/, '')
 }
 function workspace(t) {
   const repo = join(root,repos.get(t.project)), name = 'codex/' + t.id + '-hourly'
@@ -75,7 +76,7 @@ function workspace(t) {
   return dir
 }
 
-export function prompt(t) {
+export function prompt(t,changes=[]) {
   const events = (t.events || []).filter(e=>e.type==='comment').slice(-8).map(e=>[e.user,clean(e.body).slice(0,3000)])
   return [
     'Ты локальный воркер Codex, один тикет. Координатор уже проверил /api/me и claim. Работа только в текущей ветке и папке.',
@@ -86,7 +87,8 @@ export function prompt(t) {
     'Не меняй Git. Верни точный список изменённых файлов относительно корня в files, только контроллер фиксирует их при status review. Без правок files пуст. Не утверждай свой код.',
     'Не меняй доску и общий журнал, не запускай других воркеров. Дай по-русски краткий результат, проверки, ограничения и точное условие продолжения. Не включай секреты или сырые данные.',
     'status review только при готовности к независимому ревью, blocked при внешнем препятствии, continue для незавершённой локальной работы.',
-    JSON.stringify({id:t.id,project:t.project,title:clean(t.title),body:clean(t.body).slice(0,20000),events})
+    'При возобновлении включи также все оставшиеся правки из предыдущего запуска в итоговый список files.',
+    JSON.stringify({resumeFiles:changes.map(([name])=>clean(name)),id:t.id,project:t.project,title:clean(t.title),body:clean(t.body).slice(0,20000),events})
   ].join('\n')
 }
 
@@ -120,10 +122,86 @@ export function fingerprint(dir,id,branch) {
 }
 
 export function matches(saved,current) {
-  return Boolean(saved && current.changes.length && JSON.stringify(saved)===JSON.stringify(current))
+  return Boolean(saved && JSON.stringify(saved)===JSON.stringify(current))
 }
 
-// Commit only an exact declared list in a tree that was clean at the beginning.
+function statePath(id) {
+  requireOk(Number.isSafeInteger(id))
+  return join(home,'.config/agentboard','hourly-'+id+'.json')
+}
+
+export function readCheckpoint(id) {
+  const path=statePath(id)
+  if(!existsSync(path)) return null
+  requireOk(realpathSync(path)===path && (statSync(path).mode & 0o077)===0)
+  const state=JSON.parse(readFileSync(path,'utf8'))
+  if(state===null) return null
+  requireOk(state.id===id && state.branch.startsWith('codex/'+id+'-') &&
+    /^[0-9a-f]{40}$/.test(state.sha) && Array.isArray(state.changes))
+  return state
+}
+
+export function writeCheckpoint(id,state) {
+  const path=statePath(id), tmp=path+'.'+randomUUID()
+  writeFileSync(tmp,JSON.stringify(state),{flag:'wx',mode:0o600})
+  renameSync(tmp,path)
+}
+
+export function differences(saved,current) {
+  if(!saved) return current.changes.length ? ['Есть незавершённые правки без контрольных сумм'] : []
+  if(matches(saved,current)) return []
+  const reasons=[]
+  if(saved.dir!==current.dir || saved.id!==current.id) reasons.push('Другая рабочая копия или номер тикета')
+  if(saved.branch!==current.branch) reasons.push('Сменилась ветка')
+  if(saved.sha!==current.sha) reasons.push('Сменился HEAD '+saved.sha.slice(0,10)+' → '+current.sha.slice(0,10))
+  const files=rows=>new Map(rows.map(([f,m,h])=>[f,[m,h]]))
+  const a=files(saved.changes), b=files(current.changes)
+  for(const name of new Set([...a.keys(),...b.keys()])) {
+    const label=clean(name).replace(/[^\p{L}\p{N}_./-]/gu,'_').slice(0,100)
+    if(!a.has(name)) reasons.push('Новая правка '+label)
+    else if(!b.has(name)) reasons.push('Пропала правка '+label)
+    else {
+      if(a.get(name)[0]!==b.get(name)[0]) reasons.push('Изменены права '+label)
+      if(a.get(name)[1]!==b.get(name)[1]) reasons.push('Другой SHA-256 '+label)
+    }
+  }
+  return reasons.length>12 ? [...reasons.slice(0,12),'Всего расхождений '+reasons.length] : reasons
+}
+
+// Resolve a saved worktree by its registered path before considering any new branch.
+export function inspectTree(t,saved) {
+  const repo=join(root,repos.get(t.project))
+  let dir,branch
+  if(saved) {
+    dir=saved.dir
+    const registered=git(repo,'worktree','list','--porcelain').split('\n\n')
+      .some(x=>x.startsWith('worktree '+dir+'\n'))
+    if(!registered || !existsSync(dir) || realpathSync(dir)!==dir || dir===repo)
+      return {issues:['Рабочая копия перемещена или недоступна']}
+    branch=git(dir,'branch','--show-current')
+    if(branch!==saved.branch) return {issues:['Сменилась ветка '+clean(saved.branch)+' → '+(clean(branch)||'detached HEAD')]}
+  } else {
+    dir=workspace(t)
+    branch=git(dir,'branch','--show-current')
+  }
+  if(git(dir,'diff','--cached','--name-only')) return {issues:['Изменился индекс Git']}
+  if(git(dir,'diff','--diff-filter=D','--name-only')) return {issues:['В рабочей копии удалён отслеживаемый файл']}
+  const current=fingerprint(dir,t.id,branch)
+  return {current,issues:differences(saved,current)}
+}
+
+async function decision(t,me,current,saved,issues) {
+  const detail=clean(issues.join('. ')).slice(0,1800)
+  const reason=key && detail.includes(key) ? 'Обнаружено расхождение в защищённых данных' : detail
+  requireOk(unchanged(t,await current(),me))
+  const updated=await api('tickets/'+t.id,{if_column:'in-progress',column:'external-block',
+    comment:'## External block\nWaiting for: решение владельца по расхождению рабочей копии\nCheck: manual владелец сверил изменения и подтвердил продолжение\nEvery: 24h\nReturn to: to-do, codex\n\n## Decision needed\n'+reason+'. Автоматическое продолжение остановлено. Владельцу нужно сверить изменения и выбрать сохранение или отдельную ветку.'})
+  requireOk(assigned(updated,me) && updated.column==='external-block')
+  record(t,saved?.branch??null,saved?.sha??null,'external-block',reason)
+  log('decision-needed',t.id)
+}
+
+// Commit only the complete file list from a clean start or a verified checkpoint.
 export function saveChanges(dir,id,branch,before,files) {
   requireOk(before && git(dir,'rev-parse','HEAD')===before && git(dir,'branch','--show-current')===branch)
   requireOk(branch.startsWith('codex/'+id+'-') && Array.isArray(files) && files.length>0)
@@ -176,26 +254,44 @@ async function run(mode) {
   requireOk(t.column===candidate.column && t.updated_at===candidate.updated_at)
   if (mode==='--check') return log('would-run',id)
   requireOk(mode==='--tick')
-  const dir=workspace(t)
-  const branch=git(dir,'branch','--show-current')
+  let saved,inspection
   const start=await current()
   requireOk(start.column===t.column && start.updated_at===t.updated_at)
   if(t.column==='to-do') {
     await api(path,{if_column:'to-do',column:'in-progress',
-      comment:'## Workpad\nОценить сложность и проверить последние условия тикета.\nСверить локальную ветку '+branch+' с исходным состоянием.\nВыполнить доступную работу и офлайн-проверки.\nПередать результат на независимое ревью без публикации.'})
+      comment:'## Workpad\nОценить сложность и проверить последние условия тикета.\nСверить ветку и контрольные суммы с исходным состоянием.\nВыполнить доступную работу и офлайн-проверки.\nПередать результат на независимое ревью без публикации.'})
     t=await current()
   }
   requireOk(t.column==='in-progress')
-  const initial=fingerprint(dir,id,branch)
-  if(initial.changes.length) return log('waiting-for-dirty-worktree-decision',id)
-  const before=initial.sha
+  try {
+    saved=readCheckpoint(id)
+    inspection=inspectTree(t,saved)
+  } catch {
+    return decision(t,me,current,saved,['Не удалось проверить контрольную запись, рабочую копию или допустимость файлов'])
+  }
+  if(inspection.issues.length) return decision(t,me,current,saved,inspection.issues)
+  const initial=inspection.current
+  const {dir,branch,sha:before}=initial
+  requireOk(unchanged(t,await current(),me))
+  // Keep a baseline even if launchd stops the controller itself mid-run.
+  writeCheckpoint(id,initial)
   const worker=spawnSync(join(home,'.local/bin/codex'),['exec','--ephemeral','--ignore-user-config',
     '-c','permissions.hourly={extends=":workspace",filesystem={"~/.config/agentboard"="deny","~/.ssh"="deny","~/.codex/auth.json"="deny","~/.config/gh"="deny","~/agent-ops"="deny","~/.tradebot"="deny","~/Downloads"="deny",":workspace_roots"={"**/*.env"="deny","**/.env*"="deny"}}}','-c','default_permissions="hourly"',
     '--output-schema',join(here,'result.schema.json'), '--color','never','-'],
-    {input:prompt(t), cwd:dir,env:safeEnv,encoding:'utf8',timeout:3300000,maxBuffer:16*1024*1024})
-  if(worker.status!==0 && limited(worker.stderr)) return log('limit-retry-next-hour',id)
+    {input:prompt(t,initial.changes), cwd:dir,env:safeEnv,encoding:'utf8',timeout:3300000,maxBuffer:16*1024*1024})
   const latest = await current()
-  requireOk(unchanged(t,latest,me) && git(dir,'branch','--show-current')===branch)
+  requireOk(unchanged(t,latest,me))
+  let after
+  try {
+    after=fingerprint(dir,id,branch)
+  } catch {
+    return decision(t,me,current,initial,['Во время работы изменилась ветка, индекс или появились недопустимые файлы'])
+  }
+  if(after.sha!==before) return decision(t,me,current,initial,['Во время работы сменился HEAD'])
+  if(worker.status!==0 && limited(worker.stderr)) {
+    writeCheckpoint(id,after)
+    return log('limit-retry-next-hour',id)
+  }
   const previous = (latest.events || []).filter(x=>x.type==='comment').at(-1)
   const failure = 'Часовой запуск Codex завершился без результата'
   let result
@@ -204,6 +300,7 @@ async function run(mode) {
     result={status:again?'blocked':'continue',summary:failure+(again?' дважды. Нужна диагностика запуска CLI.':' один раз. Повтор в следующем цикле.')}
   } else result=JSON.parse(worker.stdout)
   requireOk(['blocked','continue','review'].includes(result.status) && typeof result.summary==='string')
+  if(result.status==='continue') writeCheckpoint(id,after)
   if (result.status==='review' && git(dir,'status','--porcelain')) {
     try {
       saveChanges(dir,id,branch,before,result.files)
@@ -227,6 +324,7 @@ async function run(mode) {
   requireOk(unchanged(t,await current(),me))
   const updated=await api(path,payload)
   requireOk(assigned(updated,me))
+  if(payload.column==='in-review') writeCheckpoint(id,null)
   if(payload.column) record(t,branch,git(dir,'rev-parse','HEAD'),payload.column,summary)
   log(payload.column || 'continue',id)
 }
