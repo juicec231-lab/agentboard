@@ -335,7 +335,7 @@ test('history keeps who changed what, with old and new values', async () => {
 
 test('agent settings: humans write, agents read', async () => {
   const p = '/api/agent-settings', get = async () => (await req('GET', p, { auth: key })).data
-  const empty = { plan: null, max_workers: null, project_roles: {}, role_models: {}, updated_by: null, updated_at: null }
+  const empty = { plan: null, max_workers: null, ag_max_workers: null, duet_max_tickets: null, project_roles: {}, role_models: {}, updated_by: null, updated_at: null }
   assert.deepEqual(await get(), empty)
   assert.equal((await req('GET', p)).status, 401)
   assert.equal((await req('PATCH', p, { body: { plan: 'max' } })).status, 401)
@@ -349,11 +349,27 @@ test('agent settings: humans write, agents read', async () => {
   assert.ok(r.data.updated_at)
   const saved = await get()
   for (const [body, status] of [[{ plan: 'free' }, 400], [{ plan: '' }, 400], [{ max_workers: 0 }, 400], [{ max_workers: 5 }, 400], [{ max_workers: '2' }, 400], [{ max_workers: 1.5 }, 400],
+    [{ ag_max_workers: -1 }, 400], [{ ag_max_workers: 5 }, 400], [{ ag_max_workers: 1.5 }, 400], [{ ag_max_workers: '1' }, 400], [{ ag_max_workers: true }, 400], [{ ag_max_workers: false }, 400],
+    [{ ag_max_workers: [] }, 400], [{ ag_max_workers: 2, max_workers: 9 }, 400],
+    [{ duet_max_tickets: -1 }, 400], [{ duet_max_tickets: 5 }, 400], [{ duet_max_tickets: '1' }, 400], [{ duet_max_tickets: 1.5 }, 400], [{ duet_max_tickets: true }, 400], [{ duet_max_tickets: false }, 400],
+    [{ duet_max_tickets: [] }, 400], [{ duet_max_tickets: 2, max_workers: 9 }, 400],
     [{ project_roles: [] }, 400], [{ project_roles: null }, 400], [{ project_roles: { Roles: 'boss' } }, 400], [{ plan: 'max', project_roles: { ghost: 'code' } }, 404], [{ plna: 'max' }, 400]]) {
     assert.equal((await patch(body)).status, status, JSON.stringify(body))
     assert.deepEqual(await get(), saved) // a refused write changes nothing
   }
   // A PATCH touches only what it names; null clears; a role follows its project's name and goes away with it.
+  // Antigravity's slots: 0 switches it off, 4 is the upper bound, and a PATCH of another setting leaves it as it was.
+  r = await patch({ ag_max_workers: 0 })
+  assert.deepEqual([r.status, r.data.ag_max_workers, r.data.max_workers, r.data.plan], [200, 0, 2, 'pro'])
+  assert.equal((await patch({ ag_max_workers: 4 })).data.ag_max_workers, 4)
+  assert.equal((await patch({ plan: 'auto' })).data.ag_max_workers, 4)
+  assert.equal((await patch({ plan: 'pro', ag_max_workers: null })).data.ag_max_workers, null)
+  // Duet's tickets: 0 switches it off, the limit is 4, a PATCH of it alone leaves the rest as it was.
+  r = await patch({ duet_max_tickets: 0 })
+  assert.deepEqual([r.status, r.data.duet_max_tickets, r.data.max_workers, r.data.plan, r.data.ag_max_workers], [200, 0, 2, 'pro', null])
+  assert.equal((await patch({ duet_max_tickets: 4 })).data.duet_max_tickets, 4)
+  assert.equal((await patch({ ag_max_workers: 1 })).data.duet_max_tickets, 4) // another setting does not reset it
+  assert.equal((await patch({ ag_max_workers: null, duet_max_tickets: null })).data.duet_max_tickets, null)
   assert.equal((await patch({ max_workers: null, project_roles: { Validation: null } })).status, 200)
   assert.deepEqual(await patch({}).then(x => x.data), await get()) // an empty PATCH does not claim a change
   // Nor can an agent get around "humans only" by renaming or deleting the project; its other fields stay open.
@@ -414,11 +430,84 @@ test('migration: an existing board keeps every ticket\'s project and gets Extern
     }
     const after = new DatabaseSync(path.join(old, 'board.db'))
     assert.deepEqual(after.prepare('SELECT ticket_id, project_id, pos FROM ticket_projects').all().map(r => ({ ...r })), [{ ticket_id: 5, project_id: 1, pos: 0 }])
-    assert.equal(after.prepare('PRAGMA user_version').get().user_version, 3)
+    assert.equal(after.prepare('PRAGMA user_version').get().user_version, 5)
+    assert.ok(['ag_max_workers', 'duet_max_tickets'].every(n => after.prepare('PRAGMA table_info(agent_settings)').all().some(c => c.name === n)))
     assert.deepEqual({ ...after.prepare('SELECT body, changes FROM events').get() }, { body: 'project', changes: null }) // old history stays as it was
     assert.deepEqual(after.prepare('SELECT slug FROM columns ORDER BY position').all().map(r => r.slug), ['to-do', 'in-review', 'external-block', 'done'])
     after.close()
   } finally { fs.rmSync(old, { recursive: true, force: true }) }
+})
+
+test('migration: safe on an already-migrated v5 board and on an out-of-order v4 board', async () => {
+  const runOnce = async (dir, fn) => {
+    const s = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: '0', DATA_DIR: dir, ADMIN_EMAIL: 'o@e.test', ADMIN_PASSWORD: 'password123' } })
+    const port = await new Promise((resolve, reject) => {
+      s.stdout.on('data', d => { const m = /agentboard on .*:(\d+)/.exec(d); if (m) resolve(+m[1]) })
+      s.on('exit', code => reject(new Error('exited ' + code)))
+    })
+    try { if (fn) await fn('http://127.0.0.1:' + port) } finally { s.kill(); await new Promise(r => s.on('exit', r)) }
+  }
+  // 1) A v5 DB (after the #95 rollback) already has ag_max_workers and duet_max_tickets: startup must not fail, downgrade v5 or drop duet_max_tickets.
+  const v5 = fs.mkdtempSync(path.join(os.tmpdir(), 'agentboard-v5-'))
+  try {
+    await runOnce(v5)
+    const db = new DatabaseSync(path.join(v5, 'board.db'))
+    // Add the later column only if this code does not create it already (an edition with #93 does).
+    if (!db.prepare('PRAGMA table_info(agent_settings)').all().some(c => c.name === 'duet_max_tickets')) db.exec('ALTER TABLE agent_settings ADD COLUMN duet_max_tickets INTEGER')
+    db.exec('PRAGMA user_version=5')
+    db.prepare('INSERT INTO agent_settings(id, plan, max_workers, ag_max_workers, duet_max_tickets, updated_by, updated_at) VALUES (1, ?, ?, ?, ?, 1, 1000)')
+      .run('pro', 2, 3, 2)
+    db.close()
+    await runOnce(v5, async url => {
+      const login = await fetch(url + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'o@e.test', password: 'password123' }) })
+      const cookie = login.headers.get('set-cookie').split(';')[0]
+      const get = await (await fetch(url + '/api/agent-settings', { headers: { Cookie: cookie } })).json()
+      assert.deepEqual([get.plan, get.max_workers, get.ag_max_workers], ['pro', 2, 3])
+      const patch = await fetch(url + '/api/agent-settings', { method: 'PATCH', headers: { Cookie: cookie, Origin: url, 'Content-Type': 'application/json' }, body: JSON.stringify({ ag_max_workers: 0 }) })
+      assert.equal(patch.status, 200)
+    })
+    const after = new DatabaseSync(path.join(v5, 'board.db'))
+    assert.equal(after.prepare('PRAGMA user_version').get().user_version, 5)
+    assert.deepEqual({ ...after.prepare('SELECT plan, max_workers, ag_max_workers, duet_max_tickets FROM agent_settings WHERE id=1').get() },
+      { plan: 'pro', max_workers: 2, ag_max_workers: 0, duet_max_tickets: 2 })
+    after.close()
+  } finally { fs.rmSync(v5, { recursive: true, force: true }) }
+  // 2) An out-of-order v4 DB whose user_version is 4 without ag_max_workers still gets the column added.
+  const v4 = fs.mkdtempSync(path.join(os.tmpdir(), 'agentboard-v4-'))
+  try {
+    await runOnce(v4)
+    const db = new DatabaseSync(path.join(v4, 'board.db'))
+    db.exec(`DROP TABLE agent_settings;
+      CREATE TABLE agent_settings(id INTEGER PRIMARY KEY CHECK(id=1), plan TEXT, max_workers INTEGER, updated_by INTEGER, updated_at INTEGER NOT NULL);
+      INSERT INTO agent_settings VALUES (1, 'max', 4, 1, 1000); PRAGMA user_version=4;`)
+    db.close()
+    await runOnce(v4)
+    const after = new DatabaseSync(path.join(v4, 'board.db'))
+    assert.ok(after.prepare('PRAGMA user_version').get().user_version >= 4) // later migrations may raise it, never below 4
+    assert.deepEqual({ ...after.prepare('SELECT plan, max_workers, ag_max_workers FROM agent_settings WHERE id=1').get() },
+      { plan: 'max', max_workers: 4, ag_max_workers: null })
+    after.close()
+  } finally { fs.rmSync(v4, { recursive: true, force: true }) }
+  // 3) Duet's v5 step is guarded by column name too: a v4 DB that already has duet_max_tickets starts (no duplicate ALTER) and
+  // keeps its value; a DB marked v5 or later without the column gets it; user_version never goes down.
+  for (const [ver, hasDuet, want] of [[4, true, 5], [5, false, 5], [6, false, 6]]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentboard-duet-'))
+    try {
+      await runOnce(dir)
+      const db = new DatabaseSync(path.join(dir, 'board.db'))
+      db.exec(`DROP TABLE agent_settings;
+        CREATE TABLE agent_settings(id INTEGER PRIMARY KEY CHECK(id=1), plan TEXT, max_workers INTEGER, updated_by INTEGER, updated_at INTEGER NOT NULL, ag_max_workers INTEGER${hasDuet ? ', duet_max_tickets INTEGER' : ''});
+        INSERT INTO agent_settings(id, plan, max_workers, updated_by, updated_at, ag_max_workers) VALUES (1, 'pro', 3, 1, 1000, 2);
+        ${hasDuet ? 'UPDATE agent_settings SET duet_max_tickets=3;' : ''} PRAGMA user_version=${ver};`)
+      db.close()
+      for (let run = 0; run < 2; run++) await runOnce(dir) // a second start changes nothing
+      const after = new DatabaseSync(path.join(dir, 'board.db'))
+      assert.equal(after.prepare('PRAGMA user_version').get().user_version, want, `v${ver} duet column ${hasDuet}`)
+      assert.deepEqual({ ...after.prepare('SELECT plan, max_workers, ag_max_workers, duet_max_tickets FROM agent_settings WHERE id=1').get() },
+        { plan: 'pro', max_workers: 3, ag_max_workers: 2, duet_max_tickets: hasDuet ? 3 : null })
+      after.close()
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  }
 })
 
 test('security', async () => {
